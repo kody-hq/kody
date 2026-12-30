@@ -19,19 +19,11 @@ const env = { APP_BASE_URL: 'https://kody.example' } as Env
 test('agent discovery names the free credit allowance, rate and safety cap', () => {
 	const home = buildHomeMarkdown(env.APP_BASE_URL!)
 	expect(home).toContain(
-		'[Pricing](https://kody.example/pricing): Free up to $10 a month for new accounts.',
+		'[Pricing](https://kody.example/pricing): Each organization gets $10 in free credits each calendar month. Unused allowance doesn’t roll over.',
 	)
-	expect(home).toContain(
-		'Under current pricing, new organizations get $10 in free credits each UTC calendar month.',
-	)
-	expect(home).toContain(
-		'organizations that existed at launch get $15 each UTC calendar month. Unused allowance doesn’t roll over.',
-	)
-	expect(home).toContain('5x tracked cost')
+	expect(home).not.toMatch(/tracked cost|multiplier|markup|\b5x\b/i)
 	expect(home).toContain('writes your code makes to storage or app state')
-	expect(home).toContain(
-		'Runs cost $0.02 in credits per 1,000 runs at the 5x rate',
-	)
+	expect(home).toContain('Runs cost $0.02 in credits per 1,000 runs')
 	expect(home).toContain(
 		'Each run record created by an execute call, job, trigger or webhook counts once.',
 	)
@@ -39,7 +31,7 @@ test('agent discovery names the free credit allowance, rate and safety cap', () 
 		'Package app HTTP requests count toward requests and worker time, not runs.',
 	)
 	expect(home).toContain(
-		'one combined limit of $2,500 in usage credits per UTC calendar month',
+		'one combined limit of $2,500 in usage credits per calendar month',
 	)
 })
 

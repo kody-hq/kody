@@ -606,7 +606,7 @@ export class ComputeOverageLimitError extends Error {
 
 	static trackedCost(slug: string, allowanceCents: number) {
 		const renewalHint =
-			allowanceRenewal === 'monthly' ? ' or wait for the next UTC month' : ''
+			allowanceRenewal === 'monthly' ? ' or wait for the next month' : ''
 		return new ComputeOverageLimitError({
 			...trackedCostDenial,
 			limit: allowanceCents,

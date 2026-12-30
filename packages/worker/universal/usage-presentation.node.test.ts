@@ -52,7 +52,7 @@ test('an empty Pro wallet does not debit usage beyond your included amount', () 
 	).toMatchObject({
 		pastInclude: true,
 		onCreditsMicroUsd: 0,
-		status: expect.stringContaining('next UTC month'),
+		status: expect.stringContaining('next month'),
 	})
 })
 

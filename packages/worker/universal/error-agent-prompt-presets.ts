@@ -148,7 +148,7 @@ export function buildPackageNoAccessErrorAgentPrompt(input: {
 	})
 }
 
-export const packageAppIncludeRecovery = `If you own this app, check Account usage at ${routes.accountUsage.href()}. The app resumes when the monthly include resets at the start of the next UTC month.`
+export const packageAppIncludeRecovery = `If you own this app, check Account usage at ${routes.accountUsage.href()}. The app resumes when the monthly include resets at the start of the next month.`
 
 export type PackageAppFailureKindForPrompt =
 	| 'host-setup'

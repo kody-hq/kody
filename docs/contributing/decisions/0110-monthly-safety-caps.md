@@ -45,5 +45,4 @@ that meter is not populated yet and its cap is a placeholder.
 The `monthly-safety-cap-enforce` feature flag, on by default, is the off switch.
 With it off globally or for one org, a reached cap is logged and work continues.
 
-Tracked cost is priced at Cloudflare list rates from the other meters. Usage
-pricing also counts verified Durable Object writes at accrual.
+Usage pricing also counts verified Durable Object writes at accrual.

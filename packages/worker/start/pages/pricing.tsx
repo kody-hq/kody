@@ -3,10 +3,9 @@ import type { CSSObject } from '@emotion/react'
 import { orgBillingPath } from '#universal/org-pages.ts'
 import {
 	monthlyAllowanceCopy,
-	monthlyCreditCapCopy,
+	monthlyCreditCap,
 	monthlyFreeAllowance,
-	prepaidUsageCopy,
-	runPricingCopy,
+	runRate,
 } from '#universal/public-pricing-copy.ts'
 import { publicSignupPrimaryCta } from '#universal/public-signup-copy.ts'
 import {
@@ -14,7 +13,7 @@ import {
 	layoutMaxWidths,
 	pageGutter,
 } from '#universal/styles/style-primitives.ts'
-import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { Button } from '../components/button.tsx'
 import { Stack } from '../components/layout.tsx'
 import { TextLink } from '../components/text-link.tsx'
@@ -35,16 +34,12 @@ export function PricingPage() {
 		<section data-pricing-page css={pricingCss}>
 			<header css={heroCss}>
 				<h1>
-					<strong>Free up to {monthlyFreeAllowance}</strong> a month for new
-					accounts
+					<strong>Free up to {monthlyFreeAllowance}</strong> a month
 				</h1>
 				<p>
 					Then pay with prepaid credits. Unlimited organizations and members. No
 					seat fees.
 				</p>
-				{!session && (
-					<p>Try Kody without an account or card. Claim your work later.</p>
-				)}
 				<Button size="lg" href={action.href}>
 					{action.label}
 				</Button>
@@ -54,46 +49,16 @@ export function PricingPage() {
 				<Stack as="section" gap="lg" css={walletCss}>
 					<Stack gap="sm">
 						<h2>Prepaid credits</h2>
+						<p>{monthlyAllowanceCopy}</p>
 						<p>
-							{monthlyAllowanceCopy} Kody shows in-app alerts at 50%, 75% and
-							100% of the allowance.
-						</p>
-						<p>{prepaidUsageCopy}</p>
-						<p>
-							After the allowance, usage draws from your organization’s shared
-							prepaid wallet. When the balance runs out, new runs stop until you
-							add credits or the next month starts.
+							After that, Kody uses your prepaid balance. When it runs out, runs
+							pause until you add credits or the next month starts.
 						</p>
 					</Stack>
 					<Stack gap="sm" css={walletSectionCss}>
 						<h3>Runs</h3>
-						<p>{runPricingCopy}</p>
-					</Stack>
-					<Stack gap="sm" css={walletSectionCss}>
-						<h3>Optional auto-refill</h3>
 						<p>
-							Auto-refill is off by default. You can buy credits manually or
-							turn on auto-refill and adjust these amounts.
-						</p>
-						<dl css={defaultsCss}>
-							<div>
-								<dt>When below</dt>
-								<dd>$25</dd>
-							</div>
-							<div>
-								<dt>Refill to</dt>
-								<dd>$500</dd>
-							</div>
-							<div>
-								<dt>Monthly maximum</dt>
-								<dd>$2,500</dd>
-							</div>
-						</dl>
-						<p>
-							At $25, auto-refill waits. A $24.99 balance triggers a $475.01
-							refill to reach $500. The maximum limits automatic purchases each
-							UTC calendar month. Once you reach it, runs stop when your credits
-							run out.
+							{runRate} per 1,000 runs. Compute and storage also use credits.
 						</p>
 					</Stack>
 				</Stack>
@@ -101,19 +66,16 @@ export function PricingPage() {
 				<Stack as="section" gap="sm">
 					<h2>Already subscribed?</h2>
 					<p>
-						Your subscription continues without seat limits unless your
-						organization’s owner opts into prepaid pricing. When the owner
-						confirms, Kody prorates the amount you paid for the unused part of
-						your monthly or annual term and adds it to your existing credit
-						balance.
+						Your plan continues with unlimited members unless your
+						organization’s owner switches to prepaid credits.
 					</p>
 				</Stack>
 
 				<Stack as="section" gap="sm">
 					<h2>Monthly safety cap</h2>
 					<p>
-						{monthlyCreditCapCopy} At the cap, new runs stop until the monthly
-						reset, even with credits left.
+						At {monthlyCreditCap} in total usage per organization, new runs
+						pause until next month.
 					</p>
 				</Stack>
 
@@ -123,8 +85,7 @@ export function PricingPage() {
 						<TextLink href="/contact" tone="prose">
 							Contact us
 						</TextLink>{' '}
-						for a higher cap. With Enterprise you can set your own spend limits
-						and pay in arrears for actual usage.
+						for a higher cap.
 					</p>
 				</Stack>
 			</Stack>
@@ -133,7 +94,7 @@ export function PricingPage() {
 }
 
 const pricingCss: CSSObject = {
-	'& h1, & h2, & h3, & p, & dl, & dd': { margin: 0 },
+	'& h1, & h2, & h3, & p': { margin: 0 },
 	'& h2': {
 		fontSize: typography.fontSize.xl,
 		lineHeight: 1.2,
@@ -142,7 +103,6 @@ const pricingCss: CSSObject = {
 	'& h3': { fontSize: typography.fontSize.lg, lineHeight: 1.25 },
 	'& p': { color: colors.textMuted, textWrap: 'pretty' },
 	'& strong': { color: colors.text },
-	'& dd': { fontVariantNumeric: 'tabular-nums' },
 }
 
 // Keep the clouds outside layout. The same image frames both sides of the sky.
@@ -207,25 +167,4 @@ const walletCss: CSSObject = {
 const walletSectionCss: CSSObject = {
 	paddingTop: spacing.lg,
 	borderTop: `1px solid ${colors.border}`,
-}
-
-const defaultsCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-	paddingBlock: spacing.sm,
-	'& dt': { color: colors.textMuted, fontSize: typography.fontSize.sm },
-	'& dd': {
-		color: colors.primaryText,
-		font: `750 ${typography.fontSize['2xl']}/1.2 ${typography.fontFamilyDisplay}`,
-	},
-	[mq.mobile]: {
-		gridTemplateColumns: '1fr',
-		gap: spacing.xs,
-		'& div': {
-			display: 'flex',
-			alignItems: 'center',
-			justifyContent: 'space-between',
-		},
-		'& dd': { fontSize: typography.fontSize.lg },
-	},
 }

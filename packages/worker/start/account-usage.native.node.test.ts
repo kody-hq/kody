@@ -242,11 +242,13 @@ test('Free usage page: activity and execute caps lead; Unique worker-days is inf
 		'Storage and app state writes by your code also use credits',
 	)
 	expect(text).toContain('Included credit this month')
-	expect(text).toContain('Pending launch')
+	expect(text).toContain('Unavailable')
 	expect(text).toMatch(/Purchased and other credit\s+\$0\.00/)
-	expect(text).toContain('Free up to $10 a month for new organizations')
-	expect(text).toContain('organizations that existed at launch get $15 a month')
-	expect(text).toContain('expire at the end of each UTC month')
+	expect(text).toContain(
+		'Each organization gets $10 in free credits each calendar month.',
+	)
+	expect(text).toContain('Unused allowance doesn’t roll over.')
+	expect(text).not.toMatch(/early adopter|at launch|\$15|tracked cost|\b5x\b/i)
 	expect(text).toContain('$2,500 monthly usage cap')
 	expect(text).toContain('including manual top-ups')
 	expect(text).toContain('Behind the scenes')
@@ -272,7 +274,7 @@ test('Free usage shows prepaid credit before launch and uses both live balances 
 	}
 	const pending = await renderUsagePage(usage)
 	expect(pending.text).toMatch(/Purchased and other credit\s+\$12\.34/)
-	expect(pending.text).toContain('Pending launch')
+	expect(pending.text).toContain('Unavailable')
 	const live = await renderUsagePage({
 		...usage,
 		creditBalances: {
@@ -283,8 +285,10 @@ test('Free usage shows prepaid credit before launch and uses both live balances 
 	})
 	expect(live.text).toContain('$3.07 of $15.00 remaining')
 	expect(live.text).toMatch(/Purchased and other credit\s+\$0\.00/)
-	expect(live.text).not.toContain('Pending launch')
-	expect(live.text).not.toContain('once usage billing is active')
+	expect(live.text).not.toContain('Unavailable')
+	expect(live.text).toContain(
+		'Unused included credit expires at the end of each month.',
+	)
 	expect(live.text).not.toContain('$12.34')
 })
 

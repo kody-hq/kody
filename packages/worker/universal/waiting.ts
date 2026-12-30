@@ -584,7 +584,7 @@ export function buildWaitingStatusItems(
 				id: `entitlement:${cap.resource}`,
 				kind: 'entitlement',
 				title: `${label} monthly include used up`,
-				why: 'Package apps are paused because there are no credits left. The monthly include resets at the start of the next UTC month.',
+				why: 'Package apps are paused because there are no credits left. The monthly include resets at the start of the next month.',
 				who: 'you',
 				doLabel: 'Review usage',
 				href: routes.accountUsage.href(),
