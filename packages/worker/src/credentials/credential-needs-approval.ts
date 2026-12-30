@@ -70,6 +70,8 @@ export type PausedExternalPublish = {
 	destructiveOverwriteConfirmed: boolean
 	reconciledPush?: boolean
 	uploadedBuildId?: string
+	assetsBuildId?: string
+	assetsDigest?: string
 }
 
 export type CredentialNeedsApprovalRequired = {
@@ -402,7 +404,8 @@ export async function requireCredentialNeedsApproval(input: {
 		},
 		requestedByUserId: input.requestedByUserId ?? null,
 		replaceSameCommitDetails:
-			input.pausedExternalPublish?.uploadedBuildId != null,
+			input.pausedExternalPublish?.uploadedBuildId != null ||
+			input.pausedExternalPublish?.assetsDigest != null,
 	})
 	return {
 		requestId: request.id,
@@ -480,6 +483,12 @@ export function readPausedExternalPublish(
 		destructiveOverwriteConfirmed:
 			options['destructiveOverwriteConfirmed'] === true,
 		...(options['reconciledPush'] === true ? { reconciledPush: true } : {}),
+		...(typeof options['assetsBuildId'] === 'string'
+			? { assetsBuildId: options['assetsBuildId'] }
+			: {}),
+		...(typeof options['assetsDigest'] === 'string'
+			? { assetsDigest: options['assetsDigest'] }
+			: {}),
 		...(typeof options['uploadedBuildId'] === 'string'
 			? { uploadedBuildId: options['uploadedBuildId'] }
 			: {}),

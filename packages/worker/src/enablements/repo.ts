@@ -612,6 +612,28 @@ export async function isCurrentEnablement(input: {
 	return row !== null
 }
 
+export async function listEnablementsForInstances(input: {
+	db: D1Database
+	orgId: string
+	triggerKind: EnablementTriggerKind
+	instanceIds: Array<string>
+}) {
+	const result = await input.db
+		.prepare(
+			`SELECT ${enablementColumns} FROM enablements
+			 WHERE org_id = ? AND trigger_kind = ? AND state <> 'off'
+			 AND instance_id IN (SELECT value FROM json_each(?))
+			 ORDER BY enabled_at, id`,
+		)
+		.bind(
+			input.orgId,
+			input.triggerKind,
+			JSON.stringify([...new Set(input.instanceIds)]),
+		)
+		.all<EnablementRow>()
+	return result.results.map(toRecord)
+}
+
 /**
  * Enablements of one trigger instance that are not off. Subscriptions pass
  * the topic as `triggerName`, since one package may subscribe to several.

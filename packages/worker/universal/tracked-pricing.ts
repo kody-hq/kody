@@ -7,7 +7,8 @@ import { usageRollupMetric, type UsageEventType } from './usage-event-types.ts'
 
 // Apply markup once, at accrual. Deposits and subscription conversions are
 // already denominated in credits and never pass through this calculation.
-const usageCreditMultiplier = 5
+export const usageCreditMultiplier = 5
+export const runUsdPerThousand = 0.004
 export const nanosPerDollar = 1_000_000_000
 export const writeUsdPerMillion = 1
 
@@ -20,6 +21,9 @@ export function usageCreditNanos(event: {
 	const rows = event.eventCount ?? 0
 	let usd: number
 	switch (usageRollupMetric(event.eventType, event.surface)) {
+		case 'run_created':
+			usd = ((event.eventCount ?? 1) * runUsdPerThousand) / 1_000
+			break
 		case 'dynamic_worker_day':
 			usd = dynamicWorkerUsdPerUniqueDay
 			break

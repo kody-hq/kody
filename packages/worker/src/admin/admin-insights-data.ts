@@ -568,6 +568,7 @@ export function buildUsageMonths(
 			events: emptyMetricEvents(),
 			errorCount: 0,
 			estimatedWriteCostUsd: 0,
+			estimatedPlatformWriteCostUsd: 0,
 		})
 	}
 	for (const row of rows) {
@@ -578,6 +579,13 @@ export function buildUsageMonths(
 			entry.estimatedWriteCostUsd =
 				(entry.events.durable_object_rows_written * writeUsdPerMillion) /
 				1_000_000
+		}
+		if (row.metric === 'durable_object_platform_rows_written') {
+			entry.estimatedPlatformWriteCostUsd =
+				(entry.events.durable_object_platform_rows_written *
+					writeUsdPerMillion) /
+				1_000_000
+			continue
 		}
 		entry.errorCount += Number(row.errors)
 	}

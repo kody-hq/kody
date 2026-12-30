@@ -156,3 +156,11 @@ export const loadWorkspaceInviteCount = createServerFn({
 	)
 	return (await listPendingInvitesForViewer(bindings, user)).length
 })
+
+export const loadActiveIncidents = createServerFn({ method: 'GET' }).handler(
+	async () => {
+		const { readActiveIncidents } =
+			await import('@kody-internal/shared/active-incidents.ts')
+		return readActiveIncidents()
+	},
+)
