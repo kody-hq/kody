@@ -3,13 +3,7 @@ import type { JobRow } from '@kody-internal/shared/jobs/repo.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { isProductionRuntime } from '#app/deployment-env.ts'
 import { usageCreditNanos } from '#universal/tracked-pricing.ts'
-import { readCreditWallet } from '#worker/billing/credit-wallet.ts'
-import {
-	monthlyCreditCapNanos,
-	nanosPerCent,
-	nanosPerMicro,
-	type TrackedSnapshot,
-} from '#worker/billing/tracked-counter.ts'
+import { monthlyCreditCapNanos } from '#worker/billing/tracked-counter.ts'
 import { readTrackedUsage } from '#worker/billing/tracked-usage.ts'
 import { readUsageControls } from '#worker/billing/usage-payments.ts'
 import { jobsData } from './jobs-data.ts'
@@ -24,11 +18,20 @@ const day = 24 * hour
 
 export async function readCronFunding(env: Env, orgId: OwnerId, now: Date) {
 	if (!isProductionRuntime(env)) return null
-	const wallet = await readCreditWallet(env.APP_DB, orgId)
+	const snapshot = await readTrackedUsage(env, orgId, utcMonthKey(now))
+	const funding = snapshot.creditFunding
+	if (!funding || now.toISOString() < funding.eligibleFrom) return null
+
+	// The safety cap limits the forecast, but reaching it does not empty a wallet.
+	const cap =
+		monthlyCreditCapNanos - snapshot.cost - (snapshot.legacyDebitNanos ?? 0)
 	const hourly =
-		wallet.balanceMicroUsd <= 0 &&
+		funding.remainingNanos === 0 &&
 		!(await readUsageControls(env, orgId, now)).enabled
-	return { hourly, balanceMicroUsd: wallet.balanceMicroUsd }
+	return {
+		hourly,
+		remaining: Math.max(0, Math.min(funding.remainingNanos, cap)),
+	}
 }
 
 // Consume skipped occurrences, retaining the phase of the configured schedule.
@@ -48,21 +51,6 @@ export function throttleNextRun(
 		).toISOString()
 	}
 	return computeNextRunAt({ schedule, timezone, from: now })
-}
-
-export function remainingCronCredits(
-	snapshot: TrackedSnapshot,
-	balanceMicroUsd: number,
-) {
-	const allowance = Math.max(
-		0,
-		snapshot.allowanceCents * nanosPerCent - snapshot.covered,
-	)
-	// The meter already reserves unposted wallet debits, including last month's.
-	const wallet = (snapshot.prepaidMicroUsd ?? balanceMicroUsd) * nanosPerMicro
-	const cap =
-		monthlyCreditCapNanos - snapshot.cost - (snapshot.legacyDebitNanos ?? 0)
-	return Math.max(0, Math.min(allowance + wallet, cap))
 }
 
 type UsageSample = {
@@ -109,10 +97,7 @@ export async function cronRunoutAlert(
 				.all<{ instance_id: string; package_id: string }>()
 		if (!results.length) return false
 		const funding = await readCronFunding(env, orgId, now)
-		if (!funding) return false
-		const snapshot = await readTrackedUsage(env, orgId, utcMonthKey(now))
-		const remaining = remainingCronCredits(snapshot, funding.balanceMicroUsd)
-		if (!remaining) return false
+		if (!funding?.remaining) return false
 		const packageIds = new Map(
 			results.map((row) => [row.instance_id, row.package_id]),
 		)
@@ -150,7 +135,7 @@ export async function cronRunoutAlert(
 		let spend = 0
 		for (const [id, count] of runs)
 			spend += projectedCronSpend(count, history.get(id))
-		if (spend < remaining) return false
+		if (spend < funding.remaining) return false
 		console.info('cron-credit-alert', { orgId, surface })
 		return true
 	} catch (error) {

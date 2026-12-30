@@ -44,6 +44,7 @@ export type TrackedSnapshot = TrackedTotals & {
 	allowanceCents: number
 	legacyDebitNanos?: number
 	prepaidMicroUsd?: number
+	creditFunding?: { eligibleFrom: string; remainingNanos: number }
 }
 
 type MonthRow = TrackedTotals & {
@@ -372,6 +373,12 @@ export class TrackedUsageCounter {
 		if (!account) return { cost: 0, covered: 0, allowanceCents: 0 }
 		const { cost, covered } = reconcile(this.sql, month, checkpoints)
 		const allowanceCents = allowanceFor(account, month)
+		// Keep sub-micro credit for scheduling decisions. The Usage display
+		// rounds down, but admission can still spend the last fraction.
+		const prepaid = account.eligibleFrom
+			? available(this.sql, month, checkpoints)
+			: 0
+		const included = Math.max(0, allowanceCents * nanosPerCent - covered)
 		return {
 			cost,
 			covered,
@@ -379,9 +386,11 @@ export class TrackedUsageCounter {
 			// Match admission even while last month's wallet debit is pending.
 			...(account.eligibleFrom
 				? {
-						prepaidMicroUsd: Math.floor(
-							available(this.sql, month, checkpoints) / nanosPerMicro,
-						),
+						prepaidMicroUsd: Math.floor(prepaid / nanosPerMicro),
+						creditFunding: {
+							eligibleFrom: account.eligibleFrom,
+							remainingNanos: included + prepaid,
+						},
 					}
 				: {}),
 			...(account.legacyDebitMicro
