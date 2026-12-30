@@ -165,6 +165,11 @@ async function loadUsernames(db: D1Database, ids: ReadonlyArray<string>) {
 	)
 }
 
+export type MappingPreview = {
+	usable: (packageId: string) => Promise<Array<UsableCredential>>
+	includesPick: (credential: UsableCredential) => boolean
+}
+
 export async function loadPackageMappingScope(input: {
 	env: Env
 	baseUrl: string
@@ -172,6 +177,7 @@ export async function loadPackageMappingScope(input: {
 	actorPersonalOrgId?: OwnerId
 	savedPackage: SavedPackageRecord
 	canManage: boolean
+	preview?: MappingPreview
 }): Promise<PackageMappingScope> {
 	const actorId = input.request.actor?.userId
 	if (!actorId) {
@@ -186,12 +192,13 @@ export async function loadPackageMappingScope(input: {
 				sourceId: savedPackage.sourceId,
 				request: input.request,
 			}).then(savedCredentialNeeds),
-			listUsableCredentials({
-				env: input.env,
-				request: input.request,
-				packageId: savedPackage.id,
-				actorPersonalOrgId: input.actorPersonalOrgId,
-			}),
+			input.preview?.usable(savedPackage.id) ??
+				listUsableCredentials({
+					env: input.env,
+					request: input.request,
+					packageId: savedPackage.id,
+					actorPersonalOrgId: input.actorPersonalOrgId,
+				}),
 			listDeclaredTriggers({
 				env: input.env,
 				baseUrl: input.baseUrl,
@@ -228,7 +235,11 @@ export async function loadPackageMappingScope(input: {
 	const [eligibleIds, { rows, usernames }, isPublisher] = await Promise.all([
 		mapWithConcurrency(
 			hasWebhookSecrets
-				? usable.filter((credential) => credential.scope === 'org')
+				? usable.filter(
+						(credential) =>
+							credential.scope === 'org' &&
+							(!input.preview || input.preview.includesPick(credential)),
+					)
 				: [],
 			8,
 			async ({ id }) => {

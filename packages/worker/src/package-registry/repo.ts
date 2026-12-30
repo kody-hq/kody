@@ -827,16 +827,21 @@ export async function listSavedPackagesByUserId(
 	db: D1Database,
 	input: {
 		userId: string
+		idsOrKodyIds?: ReadonlyArray<string>
 	},
 ): Promise<Array<SavedPackageRecord>> {
+	const names = input.idsOrKodyIds?.length
+		? JSON.stringify(input.idsOrKodyIds)
+		: null
 	const rows = await db
 		.prepare(
 			`SELECT ${savedPackageSelectColumns}
 			FROM saved_packages
 			WHERE user_id = ?${andLiveDeletedAtSql()}
-			ORDER BY updated_at DESC`,
+			${names ? 'AND (id IN (SELECT value FROM json_each(?)) OR kody_id IN (SELECT value FROM json_each(?)))' : ''}
+            ORDER BY updated_at DESC`,
 		)
-		.bind(input.userId)
+		.bind(input.userId, ...(names ? [names, names] : []))
 		.all<Record<string, unknown>>()
 	return (rows.results ?? []).map(mapSavedPackageRow)
 }

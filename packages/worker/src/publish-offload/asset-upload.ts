@@ -91,6 +91,44 @@ export function matchesAssetDeclaration(
 export function assetPrefix(id: string) {
 	return 'package-assets/v1/' + id + '/'
 }
+// The ticket expires long before a retained release does. Record the sealed
+// CLI build separately from the content-addressed manifest, which any builder
+// can upload. The package prefix is removed on source deletion.
+export type PublisherAssets =
+	| { kind: 'cli'; digest: string; buildId: string }
+	| { kind: 'retained'; digest: string }
+
+export async function verifyPublicPublisherAssets(
+	bucket: R2Bucket,
+	source: { entity_id: string; id: string; user_id: string },
+	digest: string | null | undefined,
+	assets: PublisherAssets | undefined,
+) {
+	if (!assets || !digest || assets.digest !== digest) return false
+	const key =
+		assetPrefix(source.entity_id) +
+		'publisher/' +
+		source.user_id +
+		'/' +
+		source.id +
+		'/' +
+		digest
+	return withDeadline(
+		{ label: 'package_assets.publisher', timeoutMs: outboundTimeoutMs.r2 },
+		(signal) =>
+			retryR2PlatformErrors(
+				async () => {
+					if (assets.kind === 'cli' && assets.buildId) {
+						await bucket.put(key, assets.buildId)
+						return true
+					}
+					return assets.kind === 'retained' && Boolean(await bucket.head(key))
+				},
+				{ signal },
+			),
+	)
+}
+
 function assetManifestKey(id: string, digest: string) {
 	return assetPrefix(id) + 'manifests/' + digest
 }

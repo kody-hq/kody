@@ -169,6 +169,12 @@ async function resolveWith<U extends CredentialUse>(
 	}
 	const subject = resolver.auditSubject(credential)
 	const audit = (outcome: CredentialResolutionOutcome) => {
+		// Eligibility checks run the same authorization but never read a value.
+		if (
+			input.credential.use === 'webhook-secret' &&
+			input.credential.access === 'presence'
+		)
+			return
 		const subjects = [
 			...auditSubjectFor(subject, credential),
 			...(subject.companions ?? []),
