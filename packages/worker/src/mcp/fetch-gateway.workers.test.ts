@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
@@ -84,6 +84,7 @@ test('gateway fetches consume the daily outbound-fetch entitlement and deny over
 	).toMatchObject({ outcome: 'ready', count: 1 })
 
 	// Exhaust the current minute without consuming the rest of the day.
+	using _clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
 	const stub = env.USER_METER.get(
 		env.USER_METER.idFromName(userMeterDurableObjectName(props.userId)),
 	)

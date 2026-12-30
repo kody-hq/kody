@@ -117,6 +117,8 @@ test.each(everyLimit)(
 	async ({ guard, key, window, scope }) => {
 		consoleWarn.mockImplementation(() => {})
 		const org = await seedOrg('wallet-guard-limit')
+		// The fetch guard reads the meter's clock at admission.
+		using _clock = vi.spyOn(Date, 'now').mockReturnValue(now.getTime())
 		const orgLimit = walletGuardPlanLimits[walletGuardLimitFields[key]]
 		const limit = scope === 'org' ? orgLimit : walletGuardUserLimit(orgLimit)
 		await setWindow(org, {
