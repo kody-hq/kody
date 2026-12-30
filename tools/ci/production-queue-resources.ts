@@ -208,6 +208,7 @@ export function parseProductionQueueResources(input: {
 		queueName: packageEventsDispatchQueueName,
 		deadLetterQueueName: packageEventsDispatchDeadLetterQueueName,
 		configPath: input.configPath,
+		maxBatchTimeout: 1,
 		maxConcurrency: 16,
 	})
 	const webhookDispatch = readQueueConsumer({
