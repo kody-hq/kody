@@ -229,30 +229,31 @@ test('pricing shows prepaid usage and monthly limits without layout shifts', asy
 			: null
 	await waitForClientHydration(page)
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-		'Free up to $10 a month for new accounts',
+		'Free up to $10 a month',
 	)
 	await expect(
 		page.getByText(
-			/organizations that existed at launch get \$15 each UTC calendar month/,
+			'Each organization gets $10 in free credits each calendar month.',
+			{ exact: false },
 		),
 	).toBeVisible()
+	await expect(page.locator('[data-pricing-page]')).not.toContainText(
+		/auto-refill|tracked cost|early adopter|\b5x\b/i,
+	)
 	await expect(
 		page.getByText('Unlimited organizations and members. No seat fees.'),
 	).toBeVisible()
 	for (const name of [
 		'Prepaid credits',
 		'Runs',
-		'Optional auto-refill',
 		'Monthly safety cap',
 		'Enterprise',
 	]) {
 		await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
 	}
+	await expect(page.getByText('$0.02 per 1,000 runs.')).toBeVisible()
 	await expect(
-		page.getByText('Runs cost $0.02 in credits per 1,000 runs at the 5x rate.'),
-	).toBeVisible()
-	await expect(
-		page.getByText(/one combined limit of \$2,500 in usage credits/),
+		page.getByText(/At \$2,500 in total usage per organization/),
 	).toBeVisible()
 	await expect(
 		page.getByRole('link', { name: 'Contact us', exact: true }),

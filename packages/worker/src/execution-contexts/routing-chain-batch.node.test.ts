@@ -291,7 +291,10 @@ test('a chain of three contexts costs the same D1 round trips and statements as 
 function routeWithSessions(
 	env: Env,
 	dispatch: (ecid: string) => Promise<{ outcome: string }>,
-	routing?: Pick<Parameters<typeof routeExecute>[0], 'args' | 'publishBuild'>,
+	routing?: Pick<
+		Parameters<typeof routeExecute>[0],
+		'args' | 'publishBuild' | 'assertCanDispatch'
+	>,
 ) {
 	const sessions = {
 		idFromName: (ecid: string) => ecid,
@@ -754,4 +757,28 @@ test('routeExecute reports lost outcome and later attempts when fallback after a
 		{ target: 'ec_alpha', name: 'ec_alpha', outcome: 'lost' },
 		{ target: 'ec_beta', name: 'ec_beta', outcome: 'offline' },
 	])
+})
+
+test('a restricted payload is reauthorized before each execution context offer', async () => {
+	const { sqlite, env } = setup()
+	insertContext(sqlite, { id: 'ec_a' })
+	insertContext(sqlite, { id: 'ec_b' })
+	setChain(sqlite, operator, ['ec_a', 'ec_b', null])
+	const offered: Array<string> = []
+	await expect(
+		routeWithSessions(
+			env,
+			async (ecid) => {
+				offered.push(ecid)
+				return { outcome: 'offline' }
+			},
+			{
+				args: {},
+				assertCanDispatch: async () => {
+					if (offered.length > 0) throw new Error('Access revoked')
+				},
+			},
+		),
+	).rejects.toThrow('Access revoked')
+	expect(offered).toEqual(['ec_a'])
 })

@@ -980,6 +980,15 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		},
 	],
 	[
+		'adminPackageJobsPause',
+		{
+			domain: 'admin',
+			readOnly: false,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
 		'adminPackagePlacementFailures',
 		{
 			domain: 'admin',
@@ -2475,6 +2484,10 @@ export const builtinCapabilityAccess: ReadonlyMap<
 	[
 		'packageAppCustomHostnameSync',
 		{ domain: 'orgs', readOnly: false, contextRuns: 'deny' },
+	],
+	[
+		'packageAppGuide',
+		{ domain: 'packages', readOnly: false, contextRuns: 'deny' },
 	],
 	[
 		'packageBranchList',

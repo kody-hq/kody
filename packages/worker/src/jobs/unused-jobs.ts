@@ -61,7 +61,12 @@ async function countRunnable(env: Env, row: Candidate, now: string) {
 	return triggers + jobs.filter((job) => crons.has(job.id)).length
 }
 
-async function warnOwners(env: Env, row: Candidate, deadline: number) {
+async function warnOwners(
+	env: Env,
+	row: Candidate,
+	deadline: number,
+	eligibility: D1PreparedStatement,
+) {
 	const config = resolveTransactionalEmailConfig({ env })
 	if (!config) return false
 	const recipients = await loadOrgOwnerRecipientEmails(env.APP_DB, row.user_id)
@@ -85,8 +90,9 @@ async function warnOwners(env: Env, row: Candidate, deadline: number) {
 	})
 	let sent = false
 	for (const recipient of recipients) {
-		if (Date.now() >= deadline) break
 		try {
+			// An admin may pause while we count jobs or load recipients.
+			if (Date.now() >= deadline || !(await eligibility.first())) break
 			const result = await sendGatedTransactionalEmail({
 				db: env.APP_DB,
 				notificationEnv: env,
@@ -128,13 +134,12 @@ async function reviewPackage(
 	if (!claim) return
 	const key = [cutoff, row.id, row.user_id, stamp, row.jobs_warned_at]
 	const match = `p.id=?2 AND p.user_id=?3 AND p.jobs_checked_at=?4 AND p.jobs_warned_at IS ?5`
-	const eligible = await db
+	const eligibility = db
 		.prepare(
 			`SELECT 1 FROM saved_packages p WHERE p.deleted_at IS NULL AND ${match} AND ${idle}`,
 		)
 		.bind(...key)
-		.first()
-	if (!eligible) {
+	if (!(await eligibility.first())) {
 		if (row.jobs_warned_at)
 			await db
 				.prepare(`UPDATE saved_packages AS p SET jobs_warned_at=NULL,idle_job_count=NULL
@@ -150,7 +155,11 @@ async function reviewPackage(
 		return
 	const jobs = await countRunnable(env, row, stamp)
 	if (!jobs) return
-	if (!row.jobs_warned_at && !(await warnOwners(env, row, deadline))) return
+	if (
+		!row.jobs_warned_at &&
+		!(await warnOwners(env, row, deadline, eligibility))
+	)
+		return
 	const action = row.jobs_warned_at ? 'paused' : 'warned'
 	const update = db
 		.prepare(`UPDATE saved_packages AS p SET ${row.jobs_warned_at ? 'jobs_paused_at' : 'jobs_warned_at'}=?6,idle_job_count=?7

@@ -1,3 +1,5 @@
+import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
+import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import { listJsonSchemaSubsetValueErrors } from '@kody-internal/shared/json-schema-subset.ts'
@@ -38,9 +40,14 @@ import {
 import {
 	isTrustedSyntheticSubscriptionDispatch,
 	stripUntrustedSubscriptionEnvelopeFields,
+	subscriptionDeliveryAccepted,
+	subscriptionQueued,
 	type TrustedSyntheticSubscriptionDispatch,
 } from './subscription-envelope.ts'
-import { readPreExecutionPackageInvocationInfrastructureCode } from './infrastructure-codes.ts'
+import {
+	readPreExecutionPackageInvocationInfrastructureCode,
+	readRetryablePackageInvocationInfrastructureCode,
+} from './infrastructure-codes.ts'
 import {
 	type InvocationReclaimDeferred,
 	latestInvocationReclaimDeferral,
@@ -687,6 +694,8 @@ export type SubscriptionInvocationInput = {
 		access: EffectivePermissions,
 		run: EnablementRun,
 	) => Promise<boolean>
+	/** Restricted platform events need a live admin at the final handoff. */
+	requireSiteAdmin?: true
 	/** Run only enablements turned on by these people (admin events). */
 	enablerIds?: ReadonlyArray<string>
 	crossOrgEvent?: { sourceOrg: PackageEventSourceOrg; subscriberCommit: string }
@@ -697,7 +706,8 @@ export type SubscriptionInvocationInput = {
 	inboundFromAddress?: string | null
 	inboundFromAuthenticated?: boolean
 	runtimeInvokeDepth?: number
-	prioritizeRetryableFailures?: boolean
+	// true favors only safe pre-execution retries, as for package events.
+	prioritizeRetryableFailures?: boolean | 'all-infrastructure'
 	deferInProgressInvocations?: boolean
 	/** Resource change event chain depth the handler run carries on. */
 	resourceEventDepth?: number
@@ -786,7 +796,8 @@ function isSuccessfulInvocation(response: PackageInvocationResponse) {
  * idempotency key; with none, the event is dropped (the smoke test gets a
  * 409 telling the caller to turn the subscription on for themselves).
  * Returns the latest busy claim for queue dispatch, then a retryable failure
- * if requested, then the first failure or last success.
+ * if requested, then the first failure or last success. A queued response
+ * never replaces a successful delivery to another enabler.
  */
 export async function invokePackageSubscription(
 	input: SubscriptionInvocationInput,
@@ -876,9 +887,19 @@ export async function invokePackageSubscription(
 			continue
 		}
 		const access = plan.access?.get(run.id)
+		const checkAdmin = input.requireSiteAdmin
+			? async () => {
+					try {
+						return await isActiveSiteAdmin(input.env.APP_DB, run.enabler.userId)
+					} catch (cause) {
+						throw new AuthorizationUnavailableError({ cause })
+					}
+				}
+			: null
 		if (
-			input.canDeliverTo &&
-			(!access || !(await input.canDeliverTo(access, run)))
+			(input.canDeliverTo &&
+				(!access || !(await input.canDeliverTo(access, run)))) ||
+			(checkAdmin && (!access || !(await checkAdmin())))
 		) {
 			plan.skipped.push({
 				enablementId: run.id,
@@ -896,12 +917,31 @@ export async function invokePackageSubscription(
 				: input,
 			subscriptionEnablementSource({ request: input.request, sourceId, run }),
 			`${idempotencyKey}:enablement:${run.id}`,
+			checkAdmin
+				? async () => {
+						if (!(await checkAdmin())) {
+							throw new McpCallerError(
+								'Subscription requires a current site admin.',
+								{ code: 'subscription_access_revoked' },
+							)
+						}
+					}
+				: undefined,
 		)
-		if (!selected || isSuccessfulInvocation(selected)) selected = response
+		if (!selected || isSuccessfulInvocation(selected)) {
+			if (
+				!subscriptionQueued(response) ||
+				!subscriptionDeliveryAccepted(selected)
+			) {
+				selected = response
+			}
+		}
 		if (
 			input.prioritizeRetryableFailures &&
 			!retryable &&
-			readPackageEventRetryCode(response, Boolean(input.crossOrgEvent))
+			(input.prioritizeRetryableFailures === 'all-infrastructure'
+				? readRetryablePackageInvocationInfrastructureCode(response)
+				: readPackageEventRetryCode(response, Boolean(input.crossOrgEvent)))
 		) {
 			retryable = response
 		}
@@ -932,6 +972,7 @@ async function invokeSubscriptionOnce(
 	input: SubscriptionInvocationInput,
 	request: RequestSource,
 	idempotencyKey: string,
+	assertCanDispatch?: () => Promise<void>,
 ) {
 	const topic = normalizePackageSubscriptionTopic(input.topic)
 	const synthetic = isTrustedSyntheticSubscriptionDispatch(
@@ -975,8 +1016,12 @@ async function invokeSubscriptionOnce(
 					pinnedSubscriptionCommit: input.crossOrgEvent.subscriberCommit,
 				}
 			: {}),
+		assertCanDispatch,
 		// Offline execution would outlive the delivery-time access check.
-		...(input.crossOrgEvent || input.audience?.resourcePermission
+		...(assertCanDispatch ||
+		input.crossOrgEvent ||
+		input.audience?.resourcePermission ||
+		input.canDeliverTo
 			? { disallowOfflineQueue: true }
 			: {}),
 		waitUntil: input.waitUntil,

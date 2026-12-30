@@ -108,8 +108,8 @@ test('the usage check leaves the critical path: 0 blocking D1 statements while c
 			deferredStatements: counting.statements.length,
 		},
 	}).toEqual({
-		before: { coldStatements: 10, warmStatements: 4 },
-		afterClosed: { blockingStatements: 0, deferredStatements: 4 },
+		before: { coldStatements: 5, warmStatements: 2 },
+		afterClosed: { blockingStatements: 0, deferredStatements: 2 },
 	})
 })
 

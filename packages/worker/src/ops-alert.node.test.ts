@@ -1,3 +1,4 @@
+import { queuedSubscriptionResponse } from '#worker/test-support/queued-subscription.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import {
 	buildOpsAlertEvent,
@@ -107,5 +108,37 @@ test('an undelivered alert keeps no cooldown', async () => {
 	).resolves.toBe('notify_failed')
 	expect(warn).toHaveBeenCalled()
 	expect(await readOpsAlertCooldown(env, 'app_db_storage:2gb')).toBeNull()
+	warn.mockRestore()
+})
+
+test('a declared handler without a live enablement never starts the cooldown by itself', async () => {
+	const store = kv()
+	const input = {
+		env: { BUNDLE_ARTIFACTS_KV: store } as never,
+		event: event(),
+		cooldown: { key: 'audit_db_storage:6gb', seconds: 604800 },
+		source: 'audit-db-storage-alert',
+	}
+	const skipped = {
+		status: 202,
+		body: { ok: true, skipped: { reason: 'no_enablement_on' } },
+	}
+	const queued = queuedSubscriptionResponse()
+	dispatch
+		.mockResolvedValueOnce([skipped, null, queued])
+		.mockResolvedValueOnce([
+			skipped,
+			// A successful handler may return the same object as a queued run.
+			{ status: 200, body: queued.body },
+			queued,
+		])
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	await expect(dispatchOpsAlert(input)).resolves.toBe('notify_failed')
+	expect(await readOpsAlertCooldown(input.env, input.cooldown.key)).toBeNull()
+	await expect(dispatchOpsAlert(input)).resolves.toBe('notified')
+	expect(await readOpsAlertCooldown(input.env, input.cooldown.key)).toBe(
+		now.getTime(),
+	)
+	expect(warn).toHaveBeenCalledOnce()
 	warn.mockRestore()
 })

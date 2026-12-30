@@ -1,3 +1,7 @@
+import {
+	adminCreditBalancesSchema,
+	visibleConsumption,
+} from './usage-shared.ts'
 import { z } from 'zod'
 import { planNames } from '#universal/plans.ts'
 import {
@@ -48,8 +52,8 @@ const entitlementConsumptionSchema = z.object({
 	label: z.string(),
 	/** Finite usage count; every plan resolves a numeric current. */
 	current: z.number().int().nonnegative(),
-	/** Finite plan ceiling; every plan resolves a numeric limit. */
-	limit: z.number().int().nonnegative(),
+	/** Null for usage-only counters. */
+	limit: z.number().int().nonnegative().nullable(),
 	/** Null when the limit is zero. */
 	percentOfLimit: z.number().nonnegative().nullable(),
 	overEightyPercent: z.boolean(),
@@ -84,6 +88,7 @@ const outputSchema = z.object({
 					usage: z.array(usageRollupSchema),
 				}),
 			),
+			creditBalances: adminCreditBalancesSchema,
 			entitlementConsumption: z.array(entitlementConsumptionSchema),
 			warnings: z.array(entitlementConsumptionSchema),
 			dynamicWorkerCost: z.object({
@@ -167,7 +172,13 @@ export const adminUserUsageCapability = defineDomainCapability(
 				const data = await loadAdminUserUsageData(ctx.env, user.stableUserId)
 				if (!data) return { usage: null }
 				const { ok: _ok, ...usage } = data
-				return { usage }
+				return {
+					usage: {
+						...usage,
+						entitlementConsumption:
+							usage.entitlementConsumption.map(visibleConsumption),
+					},
+				}
 			})
 		},
 	},

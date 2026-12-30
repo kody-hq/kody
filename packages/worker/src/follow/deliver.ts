@@ -1,3 +1,4 @@
+import { subscriptionRanNoHandler } from '#worker/package-invocations/subscription-envelope.ts'
 import { parseListingOwnerUsername } from '#universal/community-links.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { deliverCommunityForkUpstreamUpdatedAlias } from '#worker/community/fork-upstream-updated-package-subscriptions.ts'
@@ -298,13 +299,6 @@ async function recordRecentUpdate(input: {
 		})
 		return 'retry' as const
 	}
-}
-
-/** A declared subscription with no live enablement ran no handler. */
-function subscriptionRanNoHandler(response: { status: number; body: unknown }) {
-	if (response.status !== 202) return false
-	const body = response.body as { skipped?: { reason?: unknown } } | null
-	return body?.skipped?.reason === 'no_enablement_on'
 }
 
 /**

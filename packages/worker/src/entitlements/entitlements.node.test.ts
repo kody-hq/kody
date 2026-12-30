@@ -96,6 +96,8 @@ function createEntitlementsTestDb(
 		user
 			? {
 					org_id: personalOrgIdFor(user),
+					seats: 1,
+					overrides_json: '[]',
 					plan: user.plan,
 					stripe_plan: user.stripe_plan ?? null,
 					entitlement_ladder: user.entitlement_ladder ?? 'public',
@@ -438,7 +440,11 @@ test('getUserPlan resolves plans, defaults unresolved contexts to free, and reje
 				entry.sql,
 			),
 		)
-	expect(pairedPlanQuery?.params).toEqual([plannedEmail, userId, userId])
+	expect(pairedPlanQuery?.params.slice(0, 3)).toEqual([
+		plannedEmail,
+		userId,
+		userId,
+	])
 
 	// Background contexts reverse-resolve valid stable ids when their persisted
 	// email is blank or missing.
@@ -447,7 +453,7 @@ test('getUserPlan resolves plans, defaults unresolved contexts to free, and reje
 		const orgPlanQuery = [...queries]
 			.reverse()
 			.find((entry) => /FROM orgs o WHERE o\.id = \?/.test(entry.sql))
-		expect(orgPlanQuery?.params).toEqual([userId])
+		expect(orgPlanQuery?.params.slice(0, 1)).toEqual([userId])
 	}
 
 	// Mismatched email/stable-id pairs fail closed without warning.
@@ -457,43 +463,6 @@ test('getUserPlan resolves plans, defaults unresolved contexts to free, and reje
 	await expect(
 		getUserPlan(db, { userId: unknownPlanUserId, email: unknownPlanEmail }),
 	).rejects.toThrow('Stored plan is not a registered plan name.')
-})
-
-test('getUserEntitlement keys wallet seats and overrides by personal org id when distinct', async () => {
-	const personId = testStableUserIdFromEmail('distinct-owner@example.com')
-	const orgId = testStableUserIdFromEmail('distinct-org@example.com')
-	expect(personId).not.toBe(orgId)
-	const { db, queries } = createEntitlementsTestDb({
-		users: [
-			{
-				email: 'distinct-owner@example.com',
-				plan: 'free',
-				stable_user_id: personId,
-				personal_org_id: orgId,
-			},
-		],
-		orgs: [
-			{
-				email: 'distinct-owner@example.com',
-				plan: 'free',
-				stable_user_id: orgId,
-			},
-		],
-	})
-	await getUserEntitlement(db, {
-		userId: personId,
-		email: 'distinct-owner@example.com',
-	})
-	const ownerKeyedParams = queries
-		.filter(
-			(query) =>
-				query.sql.includes('FROM org_limit_overrides') ||
-				isLiveSeatCountQuery(query.sql),
-		)
-		.map((query) => query.params[0])
-	expect(ownerKeyedParams.length).toBeGreaterThan(0)
-	expect(ownerKeyedParams.every((bound) => bound === orgId)).toBe(true)
-	expect(ownerKeyedParams.every((bound) => bound !== personId)).toBe(true)
 })
 
 test('getUserEntitlement with owner email resolves paid plan when personal org id is distinct', async () => {
@@ -615,6 +584,8 @@ test('getCachedUserPlan caches per db binding and never caches failures', async 
 					}
 					return {
 						org_id: context.userId,
+						seats: 1,
+						overrides_json: '[]',
 						plan: 'pro',
 						stripe_plan: null,
 					}
@@ -794,7 +765,7 @@ test('plan user daily entitlements increment, enforce at limit, and reset on a n
 	expect(await readMeterDailyCount(env, userId, resource, now)).toBe(limit)
 })
 
-test('public execute and outbound enforce daily and weekly windows; legacy and max stay daily-only', async () => {
+test('Free records workers beyond old windows, fetches stop at 100k, legacy and max stay daily-only', async () => {
 	const freeEmail = 'weekly-free@example.com'
 	const legacyEmail = 'weekly-legacy@example.com'
 	const maxEmail = 'weekly-max@example.com'
@@ -855,30 +826,36 @@ test('public execute and outbound enforce daily and weekly windows; legacy and m
 
 	await seed(freeUserId, 'execute_unique_workers_per_day', monday, 450)
 	await seed(freeUserId, 'execute_unique_workers_per_day', tuesday, 450)
-	await seed(freeUserId, 'execute_unique_workers_per_day', wednesday, 299)
+	await seed(freeUserId, 'execute_unique_workers_per_day', wednesday, 499)
 	await consume(freeUserId, freeEmail, 'execute_unique_workers_per_day')
-	expect(await count(freeUserId, 'execute_unique_workers_per_day')).toBe(300)
-	const weeklyDenied = await expectLimitError(
-		consume(freeUserId, freeEmail, 'execute_unique_workers_per_day'),
-	)
-	expect(weeklyDenied.details).toMatchObject({
-		resource: 'execute_unique_workers_per_day',
-		plan: 'free',
-		limit: 1_200,
-		current: 1_200,
-		window: 'week',
-	})
-	expect(weeklyDenied.message).toContain('unique execute workers this week')
-
-	await seed(dailyUserId, 'outbound_fetches_per_day', wednesday, 15_000)
+	expect(await count(freeUserId, 'execute_unique_workers_per_day')).toBe(500)
+	await consume(freeUserId, freeEmail, 'execute_unique_workers_per_day')
+	expect(await count(freeUserId, 'execute_unique_workers_per_day')).toBe(501)
+	await seed(dailyUserId, 'outbound_fetches_per_day', wednesday, 99_999)
+	await expect(
+		consumeDailyEntitlement({
+			db,
+			env: meter.env,
+			userId: ownerIdFromStored(dailyUserId),
+			email: dailyEmail,
+			resource: 'outbound_fetches_per_day',
+			now: wednesday,
+			checkFetchBurst: async (limits) => {
+				expect(limits.maxOutboundFetchesPerMinute).toBe(1_000)
+				throw new Error('burst refused')
+			},
+		}),
+	).rejects.toThrow('burst refused')
+	expect(await count(dailyUserId, 'outbound_fetches_per_day')).toBe(99_999)
+	await consume(dailyUserId, dailyEmail, 'outbound_fetches_per_day')
 	const dailyDenied = await expectLimitError(
 		consume(dailyUserId, dailyEmail, 'outbound_fetches_per_day'),
 	)
 	expect(dailyDenied.details).toMatchObject({
 		resource: 'outbound_fetches_per_day',
 		plan: 'free',
-		limit: 15_000,
-		current: 15_000,
+		limit: 100_000,
+		current: 100_000,
 	})
 	expect(dailyDenied.details.window).toBeUndefined()
 
@@ -1137,6 +1114,8 @@ test('storage byte reserve fails closed when the cold physical scan throws', asy
 							if (query.includes('FROM orgs') || query.includes('FROM users')) {
 								return {
 									org_id: userId,
+									seats: 1,
+									overrides_json: '[]',
 									plan: 'pro',
 									stripe_plan: null,
 									entitlement_ladder: 'public',

@@ -256,6 +256,8 @@ const creditWalletStates = ['none', 'empty', 'funded'] as const
 export type CreditWalletState = (typeof creditWalletStates)[number]
 
 export type UserEntitlement = {
+	/** Set only after resolving a real Free org with no Stripe plan. */
+	usageOrg?: boolean
 	plan: PlanName
 	ladder: EntitlementLadder
 	creditWallet: CreditWalletState
@@ -1239,8 +1241,18 @@ export function isLimitOverrideActive(
 	return Number.isFinite(expiresAtMs) && expiresAtMs > now.getTime()
 }
 
+const creditActivityKeys = new Set<LimitOverrideKey>([
+	'execute_unique_workers_per_day',
+	'execute_unique_workers_per_week',
+	'job_runs_per_day',
+	'automation_invocations_per_day',
+	'outbound_fetches_per_day',
+	'outbound_fetches_per_week',
+	'outbound_fetches_per_minute',
+])
+
 /**
- * Plan limits with active overrides applied on top. An override only
+ * Plan limits with active overrides applied on top. A normal override only
  * raises: each field becomes the larger of the plan limit and the override,
  * so a growing seat pool is never cut back by an older override. A weekly
  * field the plan leaves `null` (no weekly window) stays `null`. Expired
@@ -1251,6 +1263,7 @@ export function applyLimitOverrides(
 	limits: PlanLimits,
 	overrides: ReadonlyArray<LimitOverride> | undefined,
 	now: Date = new Date(),
+	creditBilled = false,
 ): PlanLimits {
 	if (!overrides || overrides.length === 0) return limits
 	const next: PlanLimits = { ...limits }
@@ -1258,9 +1271,15 @@ export function applyLimitOverrides(
 		if (!isLimitOverrideActive(override, now)) continue
 		const field = limitOverrideField(override.key)
 		const planValue = next[field]
-		if (planValue === null) continue
 		const overrideValue =
 			override.value === 'unlimited' ? unlimitedLimit : override.value
+		// The old activity defaults have been removed. Keep explicit admin
+		// limits on these resources, including an opt-in weekly window.
+		if (creditBilled && creditActivityKeys.has(override.key)) {
+			next[field] = overrideValue
+			continue
+		}
+		if (planValue === null) continue
 		next[field] = override.ceiling
 			? Math.min(planValue, overrideValue)
 			: Math.max(planValue, overrideValue)
@@ -1274,19 +1293,46 @@ export function applyLimitOverrides(
  * enforcement and display path that has an entitlement resolves through
  * here; the `resolvePlan*` helpers answer "what does this plan give".
  */
+export function usesActivityCredits(entitlement: UserEntitlement): boolean {
+	// Ceiling overrides identify guest accounts. The unknown-owner Free
+	// fallback has no usageOrg marker and keeps its restrictive defaults.
+	return (
+		entitlement.plan === 'free' &&
+		entitlement.usageOrg === true &&
+		!entitlement.limitOverrides?.some((override) => override.ceiling)
+	)
+}
+
+export function entitlementPlanLimits(
+	entitlement: UserEntitlement,
+): PlanLimits {
+	const limits = resolvePlanLimits(
+		entitlement.plan,
+		entitlement.ladder,
+		entitlement.creditWallet,
+		entitlement.seats,
+	)
+	if (!usesActivityCredits(entitlement)) return limits
+	return {
+		...limits,
+		maxExecuteUniqueWorkersPerDay: unlimitedLimit,
+		maxExecuteUniqueWorkersPerWeek: null,
+		maxJobRunsPerDay: unlimitedLimit,
+		maxAutomationInvocationsPerDay: unlimitedLimit,
+		maxOutboundFetchesPerDay: 100_000,
+		maxOutboundFetchesPerWeek: null,
+	}
+}
+
 export function resolveEntitlementLimits(
 	entitlement: UserEntitlement,
 	now: Date = new Date(),
 ): PlanLimits {
 	return applyLimitOverrides(
-		resolvePlanLimits(
-			entitlement.plan,
-			entitlement.ladder,
-			entitlement.creditWallet,
-			entitlement.seats,
-		),
+		entitlementPlanLimits(entitlement),
 		entitlement.limitOverrides,
 		now,
+		usesActivityCredits(entitlement),
 	)
 }
 

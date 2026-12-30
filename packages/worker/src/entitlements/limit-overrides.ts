@@ -105,6 +105,28 @@ export function snapshotMonthlyCapsBeforeChange(
 	]
 }
 
+type ActiveOverrideRow = Pick<
+	OrgLimitOverrideRow,
+	'limit_key' | 'limit_value' | 'reason' | 'expires_at'
+>
+
+function activeOverrideFilter(orgId: string, now: string) {
+	return `org_id = ${orgId} AND (expires_at IS NULL OR expires_at > ${now})
+		AND created_at <= ${now}`
+}
+
+/** Scalar projection of the same active rows for an owner admission read. */
+export function ownerOverridesSql(now: '?2' | '?4') {
+	return `SELECT json_group_array(json_object(
+		'limit_key', limit_key, 'limit_value', limit_value,
+		'reason', reason, 'expires_at', expires_at
+	)) FROM org_limit_overrides WHERE ${activeOverrideFilter('owner.org_id', now)}`
+}
+
+export function parseOwnerOverrides(json: string): Array<LimitOverride> {
+	return activeOverridesFromRows(JSON.parse(json) as Array<ActiveOverrideRow>)
+}
+
 /**
  * Overrides in effect for one org at `now`: unexpired and first set by then,
  * so a sweep of an ended month does not apply an override created since. Keys
@@ -120,8 +142,7 @@ export async function readActiveOrgLimitOverrides(
 	// Overlay before filtering expiry: a renewal must not revive an expired
 	// override for the ended month. One statement sees either side of a write.
 	const current = `SELECT limit_key, limit_value, reason, expires_at FROM org_limit_overrides
-			 WHERE org_id = ?1 AND (expires_at IS NULL OR expires_at > ?2)
-			   AND created_at <= ?2`
+			 WHERE ${activeOverrideFilter('?1', '?2')}`
 	const statement = snapshotMonth
 		? db
 				.prepare(
@@ -140,14 +161,14 @@ export async function readActiveOrgLimitOverrides(
 					ceilingLimitOverrideReason,
 				)
 		: db.prepare(current).bind(orgId, now.toISOString())
-	const rows =
-		await statement.all<
-			Pick<
-				OrgLimitOverrideRow,
-				'limit_key' | 'limit_value' | 'reason' | 'expires_at'
-			>
-		>()
-	return (rows.results ?? []).flatMap((row) => {
+	const rows = await statement.all<ActiveOverrideRow>()
+	return activeOverridesFromRows(rows.results ?? [])
+}
+
+function activeOverridesFromRows(
+	rows: Array<ActiveOverrideRow>,
+): Array<LimitOverride> {
+	return rows.flatMap((row) => {
 		const key = parseLimitOverrideKey(row.limit_key)
 		return key
 			? [

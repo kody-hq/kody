@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { isUnlimitedLimit } from '#universal/plans.ts'
 import { UsageCreditBalances } from './usage-credit-balances.tsx'
 import {
 	loadUsageAttribution,
@@ -161,6 +162,7 @@ function formatCurrentValue(item: AccountUsageEntitlementConsumption) {
 }
 
 function formatLimitValue(item: AccountUsageEntitlementConsumption) {
+	if (isUnlimitedLimit(item.limit)) return '—'
 	return formatUsageValue(item.resource, item.limit)
 }
 
@@ -508,7 +510,7 @@ export function AccountUsagePage({
 						{usage.allowanceAlert ? (
 							<p data-app-price role="status" css={descriptionCss}>
 								{usage.allowanceAlert.cap
-									? `You’ve reached ${usage.allowanceAlert.percent}% of the $${(usage.allowanceAlert.allowanceCents / 100).toLocaleString('en-US')} monthly usage cap. New runs pause at 100% until the next UTC month.`
+									? `You’ve reached ${usage.allowanceAlert.percent}% of the $${(usage.allowanceAlert.allowanceCents / 100).toLocaleString('en-US')} monthly usage cap. New runs pause at 100% until the next month.`
 									: usage.allowanceAlert.percent === 100
 										? `You’ve used 100% of your $${usage.allowanceAlert.allowanceCents / 100} allowance. New runs require prepaid credits.`
 										: `You’ve used at least ${usage.allowanceAlert.percent}% of your $${usage.allowanceAlert.allowanceCents / 100} allowance. Further runs use prepaid credits after the allowance runs out.`}
@@ -573,6 +575,7 @@ const usageLimitsQuery = createPageQuery('loadUsageLimits', loadUsageLimits)
 
 /** "0 of 10 · 0%": In use, Limit and Used on one line for a phone row. */
 function usageCompactLines(item: AccountUsageEntitlementConsumption) {
+	if (isUnlimitedLimit(item.limit)) return [formatCurrentValue(item)]
 	if (item.kind === 'per_unit_max') return [`Up to ${formatLimitValue(item)}`]
 	if (item.week) {
 		return [

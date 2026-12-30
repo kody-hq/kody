@@ -20,6 +20,9 @@ function createAvatarDeletionRaceDbMock() {
 				bind() {
 					return {
 						async first<T>() {
+							if (query.includes('AS account_writable')) {
+								return { account_writable: deleting ? 0 : 1 } as T
+							}
 							if (query.includes('SELECT deleting_at')) {
 								return {
 									deleting_at: deleting ? '2026-07-22 22:00:00' : null,

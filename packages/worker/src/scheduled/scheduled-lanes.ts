@@ -4,7 +4,8 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { runSessionAnalyticsMaintenance } from '#worker/session-analytics/weekly.ts'
 import { runDataBackfillTick } from './data-backfills.ts'
 import { pruneExpiredGuestAccounts } from '#worker/guest/guest-account-purge.ts'
-import { checkAppDbStorageAndAlert } from '#worker/app-db-storage-alert.ts'
+import { checkD1StorageAndAlert } from '#worker/app-db-storage-alert.ts'
+import { checkD1OverloadAndAlert } from '#worker/d1-overload-alert.ts'
 import { checkD1ReplicaReadsAndAlert } from '#worker/d1-replica-read-alert.ts'
 import { checkVectorizeAccountsAndAlert } from '#worker/vectorize/vectorize-account-alert.ts'
 import { reconcileSecondAgentStandardGifts } from '#worker/entitlements/second-agent-gift-reconciliation.ts'
@@ -515,16 +516,41 @@ export async function runScheduledLane(input: {
 				env: input.env,
 				now: input.scheduledAt,
 			})
-		case 'd1_replica_read_alert':
-			return checkD1ReplicaReadsAndAlert({
-				env: input.env,
-				now: input.scheduledAt,
-			})
-		case 'app_db_storage_alert':
-			return checkAppDbStorageAndAlert({
-				env: input.env,
-				now: input.scheduledAt,
-			})
+		case 'd1_replica_read_alert': {
+			const options = { env: input.env, now: input.scheduledAt }
+			const [replica, overload] = await Promise.allSettled([
+				checkD1ReplicaReadsAndAlert(options),
+				checkD1OverloadAndAlert(options),
+			])
+			// Keep the replica check independent of the optional log feed.
+			// Do not include a failed provider payload in the scheduled result.
+			if (overload.status === 'rejected')
+				console.warn('d1-overload-alert-failed')
+			if (replica.status === 'rejected') throw replica.reason
+			return {
+				...replica.value,
+				overload:
+					overload.status === 'fulfilled'
+						? overload.value
+						: { status: 'skipped', reason: 'overload_alert_failed' },
+			}
+		}
+		case 'app_db_storage_alert': {
+			// One database's failure must not cancel the other check.
+			const check = (database: 'APP_DB' | 'AUDIT_DB') =>
+				checkD1StorageAndAlert({
+					env: input.env,
+					database,
+					now: input.scheduledAt,
+				})
+			const [app, audit] = await Promise.allSettled([
+				check('APP_DB'),
+				check('AUDIT_DB'),
+			])
+			if (app.status === 'rejected') throw app.reason
+			if (audit.status === 'rejected') throw audit.reason
+			return { ...app.value, audit: audit.value }
+		}
 		case 'vectorize_account_alert':
 			return checkVectorizeAccountsAndAlert({
 				env: input.env,

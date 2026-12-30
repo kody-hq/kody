@@ -181,7 +181,7 @@ export function presentIncludedComputeMeter(input: {
 			return {
 				...base,
 				tone: 'attention',
-				status: 'Include used · resets next UTC month',
+				status: 'Include used · resets next month',
 			}
 		case 'none':
 			return { ...base, tone: 'calm', status: 'Include used · not charged' }

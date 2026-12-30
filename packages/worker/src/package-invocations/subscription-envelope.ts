@@ -1,3 +1,5 @@
+import type { PackageInvocationStoredResponse } from './repo.ts'
+
 export const packageSubscriptionDispatchCapabilityName =
 	'packageSubscriptionDispatch'
 
@@ -82,4 +84,32 @@ export function buildSubscriptionInvocationRunMetadata(input: {
 		}
 	}
 	return metadata
+}
+
+/** A declared subscription with no live enablement ran no handler. */
+export function subscriptionRanNoHandler(response: {
+	status: number
+	body: unknown
+}) {
+	if (response.status !== 202) return false
+	const body = response.body as { skipped?: { reason?: unknown } } | null
+	return body?.skipped?.reason === 'no_enablement_on'
+}
+
+/** Only the router knows whether a run was queued. The handler owns result. */
+export function subscriptionQueued(response: PackageInvocationStoredResponse) {
+	const attempts = response.executionContext?.attempts
+	return Array.isArray(attempts) && attempts.at(-1)?.outcome === 'queued'
+}
+
+export function subscriptionDeliveryAccepted(
+	response: PackageInvocationStoredResponse | null,
+) {
+	return (
+		response !== null &&
+		response.status >= 200 &&
+		response.status < 400 &&
+		!subscriptionRanNoHandler(response) &&
+		!subscriptionQueued(response)
+	)
 }

@@ -466,20 +466,25 @@ async function saveAccountOAuthConnection(input: AccountOAuthConnectInput) {
 			)
 		try {
 			assertScopesAllowedForPlatformApp(platformApp, scopes)
-		} catch {
+		} catch (error) {
 			return operationResult(
 				{
 					ok: false,
-					error: 'Requested scopes are not allowed for this integration.',
+					error:
+						error instanceof McpCallerError
+							? error.message
+							: 'Requested scopes are not allowed for this integration.',
 				},
 				400,
 			)
 		}
-		const verify = needsServerExchange(platformApp.tokenOptions)
+		if (!platformCode) {
+			const rejection = separatePlatformExchangeError(platformApp)
+			if (rejection) return rejection
+		}
 		if (
-			(verify && !platformCode) ||
-			(platformApp.tokenOptions?.requireExactScopes &&
-				!isPlatformScopeSelection(scopes))
+			platformApp.tokenOptions?.requireExactScopes &&
+			!isPlatformScopeSelection(scopes)
 		) {
 			return operationResult(
 				{
@@ -490,15 +495,14 @@ async function saveAccountOAuthConnection(input: AccountOAuthConnectInput) {
 				400,
 			)
 		}
-		if (!platformCode && platformApp.visibility === 'draft')
-			return restartPlatformSignIn()
 		connectTarget = await requireWebsiteConnectionAccess({
 			env: input.env,
 			user: input.user,
 			name: connectionName,
 		})
 		if (
-			(platformApp.visibility === 'draft' || verify) &&
+			(platformApp.visibility === 'draft' ||
+				needsServerExchange(platformApp.tokenOptions)) &&
 			connectTarget &&
 			connectTarget.platformAppSlug !== platformApp.slug
 		)
@@ -1049,16 +1053,8 @@ async function handlePlatformOAuthExchange(input: {
 			400,
 		)
 	}
-	// Only the combined callback binds the issuer's response to the connection.
-	if (needsServerExchange(platformApp.tokenOptions))
-		return operationResult(
-			{
-				ok: false,
-				error: 'Restart sign-in to verify the permissions for this connection.',
-			},
-			400,
-		)
-	if (platformApp.visibility === 'draft') return restartPlatformSignIn()
+	const rejection = separatePlatformExchangeError(platformApp)
+	if (rejection) return rejection
 	await requireWebsiteConnectionAccess({
 		env: input.env,
 		user: input.user,
@@ -1072,7 +1068,21 @@ async function handlePlatformOAuthExchange(input: {
 	})
 }
 
-function restartPlatformSignIn() {
+// Older tabs exchange and save separately. Only the combined callback has
+// the selected permissions and the provider response in the same request.
+function separatePlatformExchangeError(app: PlatformOauthApp) {
+	if (
+		needsServerExchange(app.tokenOptions) ||
+		app.tokenOptions?.requireScopeSelection
+	)
+		return operationResult(
+			{
+				ok: false,
+				error: 'Reload Kody and restart sign-in to save this connection.',
+			},
+			400,
+		)
+	if (app.visibility !== 'draft') return null
 	return operationResult(
 		{
 			ok: false,

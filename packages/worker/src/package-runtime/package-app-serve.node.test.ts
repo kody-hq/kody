@@ -1534,7 +1534,7 @@ test('an app past the monthly include with no credits gets a 429 pause page, not
 	expect(page).toContain(
 		'If you own this app, check Account usage at /account/usage',
 	)
-	expect(page).toContain('next UTC month')
+	expect(page).toContain('next month')
 	expect(page).not.toMatch(/add credits|buy credits|upgrade to|switch to pro/i)
 	expect(page).toContain('data-error-agent-prompt')
 	expect(page).toContain('Copy prompt for your agent')
@@ -1552,7 +1552,7 @@ test('an app past the monthly include with no credits gets a 429 pause page, not
 		error: 'Monthly include used up',
 		cause: expect.stringContaining('Rows read include used up'),
 		next_step: expect.stringMatching(
-			/Account usage at \/account\/usage.*next UTC month/,
+			/Account usage at \/account\/usage.*next month/,
 		),
 	})
 })

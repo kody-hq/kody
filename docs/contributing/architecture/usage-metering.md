@@ -983,7 +983,41 @@ GROUP BY username, package, disposition
   when retries exceed 1% of ≥200 reads, reach 50, or 3 document routes fail; one
   key per spike, 60-minute cooldown in `ops-alert:d1-replica-reads:v1`
   ([admin events](../../guides/admin-events.md#d1replica_readsalert-admins)).
-- **APP_DB storage:** `adminAppDbStorageReport` on demand
+- **D1 pressure and overloads** (5 min, `d1_replica_read_alert`) check the
+  previous ten minutes in production. The two signals have independent one-hour
+  cooldowns. Skipped subscriptions and offline queues never start a cooldown.
+  - With `CLOUDFLARE_OBSERVABILITY_READ_TOKEN`, the Worker looks for at least
+    five distinct requests reporting overload within ten seconds. One query
+    finds D1 platform messages. Another finds structured runtime storage
+    warnings and Open API failures with `errorClass=overloaded`. For
+    `open-api-operation-failed` and `open-api-request-failed`, the Worker
+    requires both this classification and HTTP 503, even if the log message
+    quotes an overload. Both queries filter by production service and warning or
+    error level before the 100-event cap per query. The Worker validates and
+    deduplicates the results across both samples. The `d1_overload` card
+    includes only aggregate counts and timing. Sampling and caps make the peak a
+    lower bound. Factory groups these incidents by UTC hour.
+  - When log access is absent or a query fails without a confirmed burst, the
+    Worker uses Account Analytics read access and the APP_DB identifier from
+    `DR_D1_PACED_SOURCES`. A single GraphQL request reads per-second primary
+    batch counts and per-second HTTP 503 counts for `kody-production` fetches.
+    Restricting this to the origin avoids adding service hops together. The
+    check uses only the configured database identifier and never starts a
+    backup. It issues an `app_db_primary_pressure` warning at either of these
+    levels within the same rolling ten seconds.
+    - At least 4,200 primary batches.
+    - At least 3,000 primary batches and at least five origin 503 responses.
+
+    The card points to the busiest qualifying 503 window when available. These
+    warning levels come from December 29, 2026 observations. Volume can be
+    healthy, slower queries can hit limits at lower volumes, and 503s can have
+    other causes. Recalibrate against Worker errors after significant changes to
+    the query mix. Factory groups pressure warnings by UTC day.
+
+  - Check for `d1-overload-alert-query-failed`,
+    `d1-primary-pressure-query-failed`, `d1-overload-alert-no-feed` or
+    `d1-overload-alert-failed` warnings when monitoring is unavailable.
+- **D1 storage** covers APP_DB and AUDIT_DB hourly
   ([storage measurement](#storage-measurement)).
 - **Vectorize accounts** (hourly, `vectorize_account_alert`): live person
   accounts (`adminUserList.total`, one namespace each) file `ops.alert`
@@ -1004,11 +1038,33 @@ GROUP BY username, package, disposition
 
 [`readAppDbStorageReport`](../../../packages/worker/src/app-db-storage.ts) reads
 the total from `meta.size_after`; table sizes from `dbstat`, or sampled row
-lengths when D1 refuses it. `app_db_storage_alert` (hourly, minute 30) files
-`ops.alert` cards at 2 GB and 4 GB with per-threshold cooldown. It reads only
-the total (`SELECT 1`) and lists tables only when filing, because the
-no-`dbstat` estimate scans ~1M rows and overloaded D1 when run hourly. 4 GB
-leaves 500 MB before the [DR size limit](../disaster-recovery/architecture.md).
+lengths when D1 refuses it. Run `adminAppDbStorageReport` off peak because the
+fallback counts rows in every APP_DB table.
+
+The hourly `app_db_storage_alert` lane reads only `meta.size_after` from a
+single `SELECT 1` on each database, even when the alert fires. It files
+`ops.alert` cards at 2 and 4 GB for APP_DB and at 4, 6, 8 and 9 GB for AUDIT_DB.
+Each database and threshold has its own seven-day cooldown. At 4 GB check the
+most recent paced backup and restore drill against the
+[recovery requirements](../disaster-recovery/architecture.md). Plan capacity
+before the 10 GB D1 limit. Preserve organization audit history and redaction
+cursors when moving data
+([decision 0066](../decisions/0066-soft-delete-and-purge.md)).
+
+### Investigating D1 overloads
+
+Use the window on the alert card to compare primary and replica batches, rows
+written and total query duration per database. Check rolling ten-second windows
+against a quiet period. Hourly query totals can hide a burst. Match the window
+to Worker requests, deployment times, scheduled lanes and paced backup progress.
+A failing statement identifies an affected request. Use query counts, plans and
+timing to identify the work occupying the primary.
+
+Check that the mitigation reduces the primary batches per request at similar
+traffic. Track overloads and p95 latency for API, MCP and package apps
+separately. Keep live authorization and visit checks on their existing
+consistency paths. Avoid unbounded retries and diagnostic table scans during an
+incident.
 
 ## Usage campaign
 

@@ -221,7 +221,8 @@ async function collectCrossingsForSnapshot(input: {
 	for (const item of input.snapshot.entitlements) {
 		if (item.percentOfLimit == null) continue
 		const atReached = item.percentOfLimit >= 1
-		const atApproaching = item.overEightyPercent && !atReached
+		const atApproaching =
+			!input.snapshot.creditBilled && item.overEightyPercent && !atReached
 		if (atReached || atApproaching) issueCount += 1
 
 		if (atReached) {
@@ -365,7 +366,8 @@ async function collectCrossingsForSnapshot(input: {
 		})
 	}
 
-	if (!input.snapshot.isAdmin) {
+	// Old execute hits may remain in KV after a switch to credits.
+	if (!input.snapshot.isAdmin && !input.snapshot.creditBilled) {
 		const daysAtLimit = await countExecuteReachedHits({
 			kv: input.kv,
 			userId: input.snapshot.stableUserId,
@@ -408,7 +410,8 @@ async function collectCrossingsForSnapshot(input: {
 				now: input.now,
 			})
 		}
-
+	}
+	if (!input.snapshot.isAdmin) {
 		const thresholdUsd = fleetDynamicWorkerCostAlertUsd(input.snapshot.plan)
 		const estimatedGrossUsd = estimateDynamicWorkerUsd(
 			input.snapshot.uniqueWorkerDays,

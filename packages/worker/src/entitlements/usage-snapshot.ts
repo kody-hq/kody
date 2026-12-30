@@ -4,6 +4,8 @@ import {
 	dailyEntitlementResources,
 	entitlementResourceLabels,
 	isDailyEntitlementResource,
+	isUnlimitedLimit,
+	usesActivityCredits,
 	limitForResource,
 	resolveEntitlementLimits,
 	weeklyLimitForResource,
@@ -161,7 +163,11 @@ export async function readEntitlementUsageSnapshot(input: {
 		// usage) and a zero limit means the plan has no allowance, so a
 		// current/limit ratio is meaningless for both.
 		const percentOfLimit =
-			visibility.kind === 'per_unit_max' || limit === 0 ? null : current / limit
+			visibility.kind === 'per_unit_max' ||
+			limit === 0 ||
+			isUnlimitedLimit(limit)
+				? null
+				: current / limit
 		const overEightyPercent =
 			(percentOfLimit !== null &&
 				percentOfLimit > entitlementUsageWarningThreshold) ||
@@ -176,11 +182,15 @@ export async function readEntitlementUsageSnapshot(input: {
 			group: visibility.group,
 			kind: visibility.kind,
 			whatCounts,
-			howToReduce: buildEntitlementHowToReduce(
-				resource,
-				entitlement.plan,
-				entitlement.creditWallet,
-			),
+			howToReduce:
+				usesActivityCredits(entitlement) &&
+				(isUnlimitedLimit(limit) || resource === 'outbound_fetches_per_day')
+					? visibility.howToReduce
+					: buildEntitlementHowToReduce(
+							resource,
+							entitlement.plan,
+							entitlement.creditWallet,
+						),
 			current,
 			limit,
 			percentOfLimit,

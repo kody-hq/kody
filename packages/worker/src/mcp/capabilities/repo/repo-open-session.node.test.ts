@@ -79,7 +79,7 @@ function createEntitlementsDatabase(user: {
 								const [email, stableUserId] = params
 								return email === user.email &&
 									stableUserId === user.stable_user_id
-									? { plan: user.plan }
+									? { plan: user.plan, seats: 1, overrides_json: '[]' }
 									: null
 							}
 							if (isLiveSeatCountQuery(query)) {

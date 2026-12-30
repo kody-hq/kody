@@ -28,12 +28,14 @@ import {
 	type ComputeOverageWarningResource,
 } from '#universal/compute-overage.ts'
 import {
+	usesActivityCredits,
 	planLimits,
 	proCreditsPlanLimits,
 	type EntitlementResource,
 	type UserEntitlement,
 } from '#universal/plans.ts'
 import {
+	getUserEntitlement,
 	resolveUserEntitlementFromRow,
 	resolveUserPlanFromRow,
 	userEntitlementColumnsSql,
@@ -133,6 +135,14 @@ export type UserEntitlementWarningEmailResult =
 			emailsSent: number
 			warnedResources: number
 	  }
+
+function isRetiredActivity(resource: UserWarningResource) {
+	return (
+		resource === 'execute_unique_workers_per_day' ||
+		resource === 'job_runs_per_day' ||
+		resource === 'automation_invocations_per_day'
+	)
+}
 
 function isDailyEntitlementResource(resource: UserWarningResource) {
 	return resource.endsWith('_per_day')
@@ -251,6 +261,7 @@ async function warnOneUserIfNeeded(input: {
 		now: input.now,
 		balanceMicroUsd,
 	})
+	const creditBilled = usesActivityCredits(entitlement)
 	const [consumption, computeWarnings] = await Promise.all([
 		input.user.computeOnly
 			? []
@@ -271,7 +282,11 @@ async function warnOneUserIfNeeded(input: {
 	const approaching: Array<UserEntitlementWarning> = []
 	const reached: Array<UserEntitlementWarning> = []
 	for (const item of [...consumption, ...computeWarnings]) {
-		if (item.percentOfLimit == null) continue
+		if (
+			item.percentOfLimit == null ||
+			(creditBilled && isRetiredActivity(item.resource))
+		)
+			continue
 		const warning = {
 			resource: item.resource,
 			label: item.label,
@@ -291,7 +306,7 @@ async function warnOneUserIfNeeded(input: {
 			continue
 		}
 		if (item.percentOfLimit >= userEntitlementApproachingThreshold) {
-			approaching.push(warning)
+			if (!creditBilled) approaching.push(warning)
 			await deleteWarningClaims({
 				kv,
 				userId: ownerId,
@@ -386,6 +401,17 @@ export async function sendEntitlementWarningNow(input: {
 	if (!kv) return false
 	const emailConfig = resolveTransactionalEmailConfig({ env: input.env })
 	if (!emailConfig) return false
+	const entitlement = await getUserEntitlement(input.env.APP_DB, {
+		userId: input.ownerId,
+		email: null,
+	})
+	if (
+		usesActivityCredits(entitlement) &&
+		(input.kind !== 'reached' ||
+			input.warning.percentOfLimit < userEntitlementReachedThreshold ||
+			isRetiredActivity(input.warning.resource))
+	)
+		return false
 	const pending = await unclaimedWarnings({
 		kv,
 		userId: input.ownerId,

@@ -880,6 +880,7 @@ export type AdminUsageMonthRollup = {
  * regardless of how many users the deployment has.
  */
 export type AdminUserUsageLoaderData = {
+	creditBalances: (CreditBalances & { usedCents: number }) | null
 	ok: true
 	stableUserId: string
 	username: string
@@ -2294,6 +2295,8 @@ export type AccountIntegrationListItem = {
 	platform?: boolean
 	/** Scope menu for platform apps: the superset an operator verified. */
 	platformAllowedScopes?: Array<string>
+	/** The built-in requires a nonempty selection, including on reconnect. */
+	platformRequiresScopeSelection?: boolean
 	/** Relative serving path of the operator-uploaded provider logo. */
 	platformLogoPath?: string | null
 	/** Explicit user-uploaded OAuth app logo (beats catalog and favicon). */

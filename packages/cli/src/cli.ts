@@ -5,7 +5,11 @@ import {
 import { parseArgs } from 'node:util'
 import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { cliBootstrapMintCall, expectedPairedApiOrigin } from './api-token.js'
+import {
+	cliBootstrapMintCall,
+	expectedPairedApiOrigin,
+	isScopedApiToken,
+} from './api-token.js'
 import { deleteStoredApiToken, loadStoredApiToken } from './api-token-store.js'
 import {
 	describeCliCredential,
@@ -1914,6 +1918,36 @@ async function dispatch(
 						: undefined,
 			})
 			return await runAppCheck({
+				async guide(name, appId) {
+					const apiUrl = destination.apiUrl
+					// Optional guidance must never start or interrupt credential rotation.
+					const credential = resolveCliCredential({
+						tokenValues: tokenFlagValues(parsed.values),
+						apiUrl,
+						mcpUrl,
+						org,
+					})
+					const token = credential?.token ?? credential?.login?.accessToken
+					if (!token || !isScopedApiToken(token)) return undefined
+					const signal = AbortSignal.timeout(5000)
+					const { callOpenApiOperation } = await import('./open-api-client.js')
+					const response = await callOpenApiOperation({
+						operationId: 'packageAppGuide',
+						params: { name, app_id: appId },
+						token,
+						apiUrl,
+						org,
+						signal,
+					})
+					if (
+						response &&
+						typeof response === 'object' &&
+						'app_guide' in response &&
+						typeof response.app_guide === 'string'
+					)
+						return response.app_guide
+					return undefined
+				},
 				target,
 				json,
 				io: { stdout: write, stderr: writeErr },

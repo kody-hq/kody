@@ -432,6 +432,180 @@ test.each([false, true])(
 	},
 )
 
+test('a required permission must be selected before connecting or reconnecting a built-in', async () => {
+	const t = await platform('published')
+	await upsertPlatformOauthApp({
+		db: t.db,
+		env: t.env,
+		app: {
+			...t.app,
+			usePkce: false,
+			defaultScopes: ['events.read'],
+			tokenOptions: { requireScopeSelection: true },
+		},
+	})
+	const signIn = (scopes?: Array<string>) =>
+		t.connect(t.teamOwner, {
+			platformCode: { ...t.grant, verifier: undefined },
+			scopes,
+		})
+	for (const scopes of [undefined, [], ['  ']]) {
+		expect(await signIn(scopes)).toMatchObject({
+			status: 400,
+			data: { error: expect.stringMatching(/at least one permission/) },
+		})
+	}
+	expect((await signIn(['events.write'])).status).toBe(400)
+	expect((await t.exchange(t.teamOwner)).status).toBe(400)
+	expect(
+		(await t.connect(t.teamOwner, { tokenPayload: { access_token: 'legacy' } }))
+			.status,
+	).toBe(400)
+	expect(t.fetchMock).not.toHaveBeenCalled()
+	expect(t.snapshot()).toEqual([])
+
+	// Selection alone also works when the grant has no scope report.
+	t.fetchMock.mockResolvedValueOnce(Response.json({ access_token: 'first' }))
+	expect(await signIn(['events.read'])).toMatchObject({
+		status: 200,
+		data: {
+			scopeGrant: { requested: ['events.read'], granted: null, source: null },
+		},
+	})
+	const before = t.snapshot()
+	expect((await signIn([])).status).toBe(400)
+	expect(t.fetchMock).toHaveBeenCalledTimes(1)
+	expect(t.snapshot()).toEqual(before)
+	expect((await signIn(['events.read'])).status).toBe(200)
+	expect((await t.target())?.grantVersion).toBe(2)
+})
+
+test.each([true, false])(
+	'optional built-ins accept an empty selection with a scope menu: %s',
+	async (withMenu) => {
+		const t = await platform('published')
+		await upsertPlatformOauthApp({
+			db: t.db,
+			env: t.env,
+			app: {
+				...t.app,
+				allowedScopes: withMenu ? ['events.read'] : [],
+				defaultScopes: withMenu ? ['events.read'] : [],
+				tokenOptions: withMenu ? { requireScopeSelection: false } : null,
+			},
+		})
+		t.fetchMock.mockResolvedValueOnce(Response.json({ access_token: 'first' }))
+		expect(
+			await t.connect(t.teamOwner, { platformCode: t.grant, scopes: [] }),
+		).toMatchObject({
+			status: 200,
+			data: { scopeGrant: { requested: [], granted: null } },
+		})
+		expect((await t.exchange(t.teamOwner)).status).toBe(200)
+	},
+)
+
+test('turning off selection does not relax exact grant checks', async () => {
+	const t = await platform('published')
+	await upsertPlatformOauthApp({
+		db: t.db,
+		env: t.env,
+		app: {
+			...t.app,
+			tokenOptions: { requireExactScopes: true, requireScopeSelection: false },
+		},
+	})
+	expect(
+		(await t.connect(t.teamOwner, { platformCode: t.grant, scopes: [] }))
+			.status,
+	).toBe(400)
+	expect(t.fetchMock).not.toHaveBeenCalled()
+	t.fetchMock.mockResolvedValueOnce(Response.json({ access_token: 'first' }))
+	expect(await t.connect(t.teamOwner)).toMatchObject({
+		status: 400,
+		data: { error: expect.stringMatching(/did not confirm exactly/) },
+	})
+	expect(t.snapshot()).toEqual([])
+	expect((await t.connect(t.teamOwner)).status).toBe(200)
+})
+
+test('website and MCP device requests enforce the built-in permission selection before starting', async () => {
+	const { db, env, app, selected, teamOwner, fetchMock, snapshot } =
+		await platform('published')
+	await upsertPlatformOauthApp({
+		db,
+		env,
+		app: {
+			...app,
+			flow: 'device',
+			clientSecret: null,
+			authorizeUrl: '',
+			usePkce: null,
+			tokenOptions: { requireScopeSelection: true },
+		},
+	})
+	const fields = { ...selected, scopes: [] }
+	expect(
+		await startAccountDeviceConnect({ env, user: teamOwner, fields }),
+	).toMatchObject({
+		status: 400,
+		data: { error: expect.stringMatching(/at least one permission/) },
+	})
+	const ctx = {
+		env,
+		callerContext: createMcpCallerContext({
+			source: { kind: 'mcp-oauth' },
+			baseUrl: 'https://kody.local',
+			user: teamOwner.mcpUser,
+			orgBinding: { org: teamOwner.request.org, role: 'owner' },
+		}),
+	}
+	const start = integrationDeviceConnectStartCapability.handler
+	await expect(start(fields, ctx)).rejects.toThrow(/at least one permission/)
+	expect(fetchMock).not.toHaveBeenCalled()
+	const { sessionId } = await start(selected, ctx)
+	expect(
+		new URLSearchParams(String(fetchMock.mock.calls[0]?.[1]?.body)).get(
+			'scope',
+		),
+	).toBe('events.read')
+	fetchMock.mockResolvedValueOnce(Response.json({ access_token: 'approved' }))
+	await expect(
+		integrationDeviceConnectPollCapability.handler({ sessionId }, ctx),
+	).resolves.toMatchObject({ ok: true, status: 'approved' })
+	const saved = snapshot()
+	expect(saved).toMatchObject([
+		{ scopes_json: '["events.read"]', granted_scopes_json: null },
+	])
+
+	const reconnect = (scopes: Array<string>) =>
+		startAccountDeviceConnect({
+			env,
+			user: teamOwner,
+			fields: { ...selected, scopes },
+		})
+	expect((await reconnect([])).status).toBe(400)
+	await expect(start(fields, ctx)).rejects.toThrow(/at least one permission/)
+	expect(fetchMock).toHaveBeenCalledTimes(2)
+	expect(snapshot()).toEqual(saved)
+	const started = await reconnect(selected.scopes)
+	if (!('sessionId' in started.data)) throw Error('Session not started')
+	fetchMock.mockResolvedValueOnce(Response.json({ access_token: 'renewed' }))
+	const result = await pollAccountDeviceConnect({
+		env,
+		user: teamOwner,
+		fields: { sessionId: started.data.sessionId },
+	})
+	expect(result.data).toMatchObject({ ok: true, status: 'approved' })
+	expect(snapshot()).toMatchObject([
+		{
+			scopes_json: '["events.read"]',
+			granted_scopes_json: null,
+			oauth_grant_version: 2,
+		},
+	])
+})
+
 const regionalRoute = {
 	field: 'region',
 	hosts: ['east.example.com', 'west.example.com'],

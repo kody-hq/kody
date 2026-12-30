@@ -242,8 +242,18 @@ test('usageGet on a team-bound connection reports the team org plan and usage', 
 		current: 0,
 		limit: 10_000,
 	})
-	expect(personal.resource('execute_unique_workers_per_day')?.limit).toBe(500)
-	expect(personal.resource('execute_unique_workers_per_day')?.week?.limit).toBe(
-		1_200,
-	)
+	for (const resource of [
+		'execute_unique_workers_per_day',
+		'job_runs_per_day',
+		'automation_invocations_per_day',
+	]) {
+		expect(personal.resource(resource)).toMatchObject({
+			limit: null,
+			percent: null,
+			overEightyPercent: false,
+		})
+		expect(personal.resource(resource)?.week).toBeUndefined()
+	}
+	expect(personal.resource('outbound_fetches_per_day')?.limit).toBe(100_000)
+	expect(personal.resource('outbound_fetches_per_day')?.week).toBeUndefined()
 })

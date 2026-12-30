@@ -27,6 +27,7 @@ import {
 	needsServerExchange,
 	parsePlatformTokenOptions,
 	platformTokenOptionsSchema,
+	requiresScopeSelection,
 	type PlatformTokenOptions,
 } from './platform-token-options.ts'
 import { apiRouteMatchesIssuer } from './platform-api-route.ts'
@@ -549,9 +550,15 @@ async function savePlatformRegistration(
 			throw new PlatformOauthAppValidationError(
 				'Invalid platform token options. Check the endpoint paths and approved hosts.',
 			)
-		if (input.app.flow !== 'confidential')
+		// A device client can require an explicit selection before starting.
+		// Keep exchange and renewal options exclusive to confidential clients.
+		const deviceSelectionOnly =
+			input.app.flow === 'device' &&
+			typeof result.data.requireScopeSelection === 'boolean' &&
+			Object.keys(result.data).every((key) => key === 'requireScopeSelection')
+		if (input.app.flow !== 'confidential' && !deviceSelectionOnly)
 			throw new PlatformOauthAppValidationError(
-				'Platform token options require a confidential client.',
+				'Platform token options require a confidential client. Device apps can set requireScopeSelection alone.',
 			)
 		if (
 			result.data.jsonBody &&
@@ -585,13 +592,13 @@ async function savePlatformRegistration(
 		throw new PlatformOauthAppValidationError(
 			'Enable PKCE for server-verified account routing or exact scope checks.',
 		)
-	if (tokenOptions?.requireExactScopes) {
+	if (requiresScopeSelection(tokenOptions)) {
 		if (
 			!allowedScopes.length ||
 			allowedScopes.some((scope) => !isPlatformScopeName(scope))
 		) {
 			throw new PlatformOauthAppValidationError(
-				'Exact scope checks require individual, unambiguous permission names.',
+				'Provide at least one individual, unambiguous permission name in the scope menu.',
 			)
 		}
 	}
@@ -620,6 +627,8 @@ async function savePlatformRegistration(
 	const changeGrantPolicy =
 		existing !== null &&
 		(hasUnknownTokenOptions(existing) ||
+			requiresScopeSelection(previousOptions) !==
+				requiresScopeSelection(tokenOptions) ||
 			Boolean(previousOptions?.requireExactScopes) !==
 				Boolean(tokenOptions?.requireExactScopes) ||
 			canonicalJsonStringify(previousOptions?.apiRoute) !==

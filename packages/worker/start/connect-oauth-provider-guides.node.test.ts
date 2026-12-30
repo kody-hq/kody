@@ -6,6 +6,8 @@ import {
 	toStoredIntegrationConfig,
 } from '#client/routes/connect-oauth-config.ts'
 import { readConnectOauthQueryConfig } from './pages/connect-oauth-shared.ts'
+import { renderConnectStep } from './pages/connect-oauth-forms.tsx'
+import { renderStartPage } from './test-support/render-start-page.ts'
 import {
 	connectOauthHeaderDescription,
 	connectOauthHeaderTitle,
@@ -106,6 +108,59 @@ test('built-in consent keeps the operator label, endpoints and permissions throu
 		).toBe(builtInApp.platformDescription)
 	}
 })
+
+test.each(['connect', 'retry', 'reconnect', 'own app'])(
+	'OAuth confirmation shows the grant warning and linked notice for %s',
+	async (flow) => {
+		const reconnect = flow === 'reconnect'
+		const initial = mergeConnectOauthConfig({
+			queryConfig: readQueryConfig(
+				`https://kody.test/connect/oauth?provider=${builtInApp.name}`,
+			),
+			storedIntegration: toStoredIntegrationConfig({
+				...builtInApp,
+				platform: flow !== 'own app',
+			}),
+		})
+		const config =
+			flow === 'retry'
+				? parseSessionConnectOauthConfig(JSON.stringify(initial))
+				: initial
+		if (!config) throw new Error('Expected OAuth config')
+		const html = await renderStartPage(
+			renderConnectStep({
+				config,
+				existingConnection: reconnect
+					? {
+							lane: 'platform',
+							appSlug: builtInApp.appSlug,
+							appName: builtInApp.appLabel,
+							connected: true,
+							identity: null,
+						}
+					: null,
+				replaceConfirmed: reconnect,
+				wouldReplace: reconnect,
+				submitting: false,
+				offeredScopeMenu: config.scopes,
+				onConfirmReplace: () => {},
+				onConnect: () => {},
+				onToggleScope: () => {},
+			}),
+		)
+		expect(html).toContain('Continue to ')
+		expect(html).toContain('Agents and code you run or install can act as you')
+		expect(html).toContain('with the permissions you grant')
+		expect(html).toMatch(/<a\b[^>]*href="\/terms"[^>]*>Terms<\/a>/)
+		expect(html).toMatch(/<a\b[^>]*href="\/privacy"[^>]*>Privacy Policy<\/a>/)
+		if (flow === 'own app') {
+			expect(html).toContain('See Kody’s')
+		} else {
+			expect(html).toContain('By continuing, you agree to Kody’s')
+			expect(html).toContain('and acknowledge its')
+		}
+	},
+)
 
 test('ordinary connections keep their own names and cannot inherit built-in notes', () => {
 	const config = mergeConnectOauthConfig({

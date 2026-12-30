@@ -4,11 +4,13 @@ import { expect, test, vi } from 'vitest'
 import * as Sentry from '@sentry/cloudflare'
 import { applyAdminOrgLimitOverrideChanges } from '#worker/admin/org-limit-overrides.ts'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
+import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 import type { UserMeter } from '#worker/entitlements/user-meter-do.ts'
 import { admitHostedExecuteCall } from '#mcp/execute-admission.ts'
 import { toApiError } from '#worker/open-api/errors.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { userMeterDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
@@ -115,6 +117,8 @@ test.each(everyLimit)(
 	async ({ guard, key, window, scope }) => {
 		consoleWarn.mockImplementation(() => {})
 		const org = await seedOrg('wallet-guard-limit')
+		// The fetch guard reads the meter's clock at admission.
+		using _clock = vi.spyOn(Date, 'now').mockReturnValue(now.getTime())
 		const orgLimit = walletGuardPlanLimits[walletGuardLimitFields[key]]
 		const limit = scope === 'org' ? orgLimit : walletGuardUserLimit(orgLimit)
 		await setWindow(org, {
@@ -376,6 +380,104 @@ test('hosted execute is refused once the daily execute ceiling is reached', asyn
 			limit: 120_000,
 		},
 	})
+})
+
+test('warm execute reads limits once and rechecks a daily override after the monthly allowance RPC', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const org = await seedOrg('guard-live')
+	const counting = createCountingD1(env.APP_DB)
+	const admit = (meter = env.USER_METER) =>
+		admitHostedExecuteCall({
+			env: { ...env, APP_DB: counting.db, USER_METER: meter },
+			ownerId: org.ownerId,
+			email: org.email,
+			actorUserId,
+			now,
+		})
+	await admit()
+	const daily = walletGuardPlanLimits.maxExecuteCallsPerDay
+	await setWindow(org, {
+		scope: 'org',
+		key: 'execute_calls_per_day',
+		window: 'day',
+		count: daily,
+	})
+	// Simulate another isolate editing the override without invalidating this cache.
+	await env.APP_DB.prepare(`INSERT INTO org_limit_overrides
+		(org_id, limit_key, limit_value, reason, set_by_user_id, created_at, updated_at)
+		VALUES (?, 'execute_calls_per_day', ?, 'manual', ?, ?, ?)`)
+		.bind(
+			org.ownerId,
+			daily + 100,
+			actorUserId,
+			now.toISOString(),
+			now.toISOString(),
+		)
+		.run()
+	counting.reset()
+	await admit()
+	expect(counting.roundTrips).toBe(2)
+
+	const meter = userMeterRpc({ env, userId: org.ownerId })
+	const duringAllowance = (mutate: () => Promise<void>) =>
+		({
+			idFromName: env.USER_METER.idFromName.bind(env.USER_METER),
+			get: () => ({
+				async exhaustedUsageOrg(at: string) {
+					const stop = await meter.exhaustedUsageOrg(at)
+					await mutate()
+					return stop
+				},
+				admitExecuteCall: (
+					input: Parameters<typeof meter.admitExecuteCall>[0],
+				) => meter.admitExecuteCall(input),
+			}),
+		}) as unknown as Env['USER_METER']
+	counting.reset()
+	// Renewal keeps the original created_at. An override that was expired
+	// before the RPC may now apply at this admission's original timestamp.
+	await env.APP_DB.prepare(
+		'UPDATE org_limit_overrides SET expires_at = ? WHERE org_id = ?',
+	)
+		.bind(now.toISOString(), org.ownerId)
+		.run()
+	await expect(
+		admit(
+			duringAllowance(async () => {
+				await env.APP_DB.prepare(
+					'UPDATE org_limit_overrides SET expires_at = NULL WHERE org_id = ?',
+				)
+					.bind(org.ownerId)
+					.run()
+			}),
+		),
+	).resolves.toBeUndefined()
+	expect(counting.roundTrips).toBe(2)
+	// Remove the raise during the same RPC. Neither this call nor the next
+	// may spend against the withdrawn limit.
+	counting.reset()
+	await expect(
+		admit(
+			duringAllowance(async () => {
+				await env.APP_DB.prepare(
+					'DELETE FROM org_limit_overrides WHERE org_id = ?',
+				)
+					.bind(org.ownerId)
+					.run()
+			}),
+		),
+	).rejects.toMatchObject({
+		details: { limitKey: 'execute_calls_per_day', scope: 'org', limit: daily },
+	})
+	expect(counting.roundTrips).toBe(2)
+	counting.reset()
+	await expect(admit()).rejects.toMatchObject({
+		details: { limitKey: 'execute_calls_per_day', scope: 'org', limit: daily },
+	})
+	expect(counting.roundTrips).toBe(1)
+	expect(await readWindowCount(org, 'org:execute_calls_per_day')).toBe(
+		daily + 2,
+	)
 })
 
 test('an execute refused at the daily ceiling does not spend the per-minute brake', async () => {

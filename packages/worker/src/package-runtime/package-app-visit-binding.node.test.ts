@@ -277,6 +277,7 @@ test('settling preview visit work still clears work_pending when the preview is 
 		audience: visitAudience,
 		credentialClientBinding: 'run:preview',
 	})
+	const pending: Array<Promise<unknown>> = []
 	const bridge = new PackageAppRuntimeBridge(
 		{
 			props: {
@@ -294,7 +295,9 @@ test('settling preview visit work still clears work_pending when the preview is 
 					target: 'prod',
 				},
 			},
-			waitUntil() {},
+			waitUntil(promise: Promise<unknown>) {
+				pending.push(promise)
+			},
 		} as never,
 		visitEnv,
 	)
@@ -318,6 +321,11 @@ test('settling preview visit work still clears work_pending when the preview is 
 	expect(settled).toEqual({ ok: true, value: { ok: true } })
 	expect(readVisit.get(nonce)).toEqual({ work_pending: 0 })
 	await endPackageAppVisit(visitEnv.APP_DB, nonce)
+	await expect(
+		bridge.packageRuntimeVisitWork(bindingToken, ticket, 'settled'),
+	).rejects.toThrow('Package app visit ticket is not valid.')
+	expect(pending).toHaveLength(2)
+	await Promise.all(pending)
 })
 
 test('an executor-only ticket answers identity only and acts as no visitor elsewhere', async () => {

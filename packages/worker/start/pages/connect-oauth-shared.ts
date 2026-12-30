@@ -43,6 +43,7 @@ import { accountDisclosureCss } from './account-management-components.tsx'
 import {
 	type ConnectOauthConfig,
 	type ConnectOauthQueryConfig,
+	connectOauthScopeError,
 	createCodeChallenge,
 	createCodeVerifier,
 	isSafeExternalUrl,
@@ -533,6 +534,8 @@ export async function buildConnectOauthAuthorizeUrl(input: {
 	if (input.hasConfigError) {
 		throw new Error('Unable to start OAuth with invalid configuration.')
 	}
+	const scopeError = connectOauthScopeError(input.config)
+	if (scopeError) throw new Error(scopeError)
 	persistConnectOauthConfig(input.config)
 	if (!input.config.authorizeUrl) {
 		throw new Error('Authorize URL is required for this OAuth flow.')
@@ -753,6 +756,8 @@ export async function startConnectOauthDevice(input: {
 	orgSlug: string | null
 }): Promise<ConnectOauthDeviceStartResult> {
 	const { config, orgSlug } = input
+	const scopeError = connectOauthScopeError(config)
+	if (scopeError) return { ok: false, error: scopeError }
 	try {
 		const payload = (await startDeviceConnect({
 			data: {

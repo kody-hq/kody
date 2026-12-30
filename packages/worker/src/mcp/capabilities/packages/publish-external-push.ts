@@ -1,3 +1,4 @@
+import { claimAppGuide } from '#mcp/capabilities/packages/app-guide.ts'
 import type { PublisherAssets } from '#worker/publish-offload/asset-upload.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -621,6 +622,7 @@ const outputSchema = z.discriminatedUnion('status', [
 		legacy_credential_migration: z
 			.array(legacyMigrationOutcomeSchema)
 			.optional(),
+		app_guide: z.string().optional(),
 		app_access_approval_notice: appAccessApprovalNoticeSchema,
 		listing: communityListingBehindHintSchema.optional(),
 		phase_timings: publishPhaseTimingsSchema,
@@ -697,6 +699,7 @@ const outputSchema = z.discriminatedUnion('status', [
 		legacy_credential_migration: z
 			.array(legacyMigrationOutcomeSchema)
 			.optional(),
+		app_guide: z.string().optional(),
 		app_access_approval_notice: appAccessApprovalNoticeSchema,
 		listing: communityListingBehindHintSchema.optional(),
 		phase_timings: publishPhaseTimingsSchema,
@@ -719,6 +722,7 @@ const outputSchema = z.discriminatedUnion('status', [
 			oidc_webhook_publish_notice: oidcWebhookPublishNoticeSchema,
 			credential_supplier_alias_notice: z.string().optional(),
 			legacy_placeholder_publish_notice: z.string().optional(),
+			app_guide: z.string().optional(),
 			app_access_approval_notice: appAccessApprovalNoticeSchema,
 			listing: communityListingBehindHintSchema.optional(),
 			phase_timings: publishPhaseTimingsSchema,
@@ -2326,16 +2330,20 @@ export const publishExternalPushCapability = defineDomainCapability(
 					),
 				)
 				if (
-					credentialApproval &&
-					(result.status === 'published' ||
-						result.status === 'already_published' ||
-						result.status === 'held_for_approval')
+					result.status === 'published' ||
+					result.status === 'already_published' ||
+					result.status === 'held_for_approval'
 				) {
-					await resolvePackageApprovalRequest(ctx.env.APP_DB, {
-						id: credentialApproval.approval.id,
-						status: 'approved',
-						resolvedByUserId: credentialApproval.actorUserId,
-					})
+					if (credentialApproval)
+						await resolvePackageApprovalRequest(ctx.env.APP_DB, {
+							id: credentialApproval.approval.id,
+							status: 'approved',
+							resolvedByUserId: credentialApproval.actorUserId,
+						})
+					return {
+						...result,
+						...(await claimAppGuide(ctx.env.APP_DB, publishInput.packageId)),
+					}
 				}
 				return result
 			}

@@ -4,10 +4,7 @@ import {
 	forAudienceDescription,
 } from '#universal/for-audiences.ts'
 import { stripOgEmphasis } from '#universal/og-emphasis.ts'
-import {
-	monthlyFreeAllowance,
-	earlyAdopterMonthlyAllowance,
-} from '#universal/public-pricing-copy.ts'
+import { monthlyFreeAllowance } from '#universal/public-pricing-copy.ts'
 
 const homeOgImageTitle = 'The **cloud** for\nyour team\u2019s agents'
 const homeOgImageSubtitle =
@@ -212,10 +209,10 @@ export const publicOgPages = {
 		path: '/with/tanstack',
 	},
 	pricing: {
-		imageTitle: `Free up to ${monthlyFreeAllowance} a month for new accounts`,
-		imageSubtitle: `${earlyAdopterMonthlyAllowance} a month for organizations that existed at launch. No seat fees.`,
+		imageTitle: `Free up to ${monthlyFreeAllowance} a month`,
+		imageSubtitle: 'Unlimited organizations and members. No seat fees.',
 		ogTitle: 'Pricing | Kody',
-		ogDescription: `Free up to ${monthlyFreeAllowance} a month for new accounts. Organizations that existed at launch get ${earlyAdopterMonthlyAllowance} in credits each UTC month. No rollover. Then use prepaid credits.`,
+		ogDescription: `Free up to ${monthlyFreeAllowance} a month. Then pay with prepaid credits. No seat fees.`,
 		path: '/pricing',
 	},
 	faq: {
@@ -263,10 +260,10 @@ export const publicOgPages = {
 	},
 	partners: {
 		imageTitle: 'Become a Kody Partner',
-		imageSubtitle: 'Build and manage software for your clients.',
+		imageSubtitle: 'Lead AI Transformation for your clients.',
 		ogTitle: 'Become a Kody Partner',
 		ogDescription:
-			'Start a business or grow your agency by helping clients replace disconnected tools with software built around their work.',
+			'Lead AI Transformation for your clients. Start solo or grow your agency by helping businesses replace disconnected tools with software built around their work.',
 		path: '/partners',
 	},
 	newsletter: {
