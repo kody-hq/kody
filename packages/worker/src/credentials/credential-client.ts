@@ -1,3 +1,5 @@
+import * as Sentry from '@sentry/cloudflare'
+import { packagePreferences, preferredPick } from './credential-preferences.ts'
 import { normalizeHost } from '#worker/secrets/allowed-hosts.ts'
 import { sealTokenHandle } from './sealed-token.ts'
 import { recordMintedToken } from './legacy-fill-audit.ts'
@@ -326,6 +328,7 @@ export type OpenedCredentialClient = {
 }
 
 type Picked = {
+	remember?: () => Promise<boolean>
 	credential: UsableCredential
 	hint: string | null
 	grandfathered?: GrandfatheredCredentialBinding
@@ -918,6 +921,47 @@ async function resolveKey(
 			),
 			possibleMatches: [] as Array<UsableCredential>,
 		}
+		if (
+			need &&
+			resolution?.auto &&
+			ctx.packageId &&
+			!ctx.packageAppAuthority &&
+			need.supplier !== 'publisher' &&
+			!need.ownerCredentialForVisitors
+		) {
+			const request = requireActorRequest(ctx)
+			const entry = await mappingPackageIdFor(ctx, key)
+			const preferences = entry
+				? await packagePreferences(
+						ctx.env.APP_DB,
+						request,
+						entry,
+						ctx.packageId,
+					)
+				: null
+			const { source, credential } = preferredPick(
+				need,
+				resolution.auto,
+				preferences,
+			)
+			Sentry.metrics?.count('credential.package_selection', 1, {
+				attributes: { source, selected: Boolean(credential) },
+			})
+			if ((!credential || credential.expired) && source !== 'auto')
+				throw refusal(
+					'credential_unbound',
+					'Choose an available credential for this need on the package Credentials tab.',
+				)
+			if (credential) {
+				const remember =
+					preferences &&
+					!credential.expired &&
+					(source === 'auto' || source === 'packageKey')
+						? () => preferences.remember(need, credential.id)
+						: undefined
+				return [{ credential, hint: null, remember }]
+			}
+		}
 		if (auto.autoPick) {
 			return withPackageAppIssue([{ credential: auto.autoPick, hint: null }])
 		}
@@ -1059,7 +1103,13 @@ async function resolveKeyThroughProfile(
 async function issueClient(
 	ctx: CredentialClientContext,
 	key: string | null,
-	{ credential: picked, hint, packageAppRequest, grandfathered }: Picked,
+	{
+		credential: picked,
+		hint,
+		packageAppRequest,
+		grandfathered,
+		remember,
+	}: Picked,
 	options: {
 		packageAppIssue?: PackageAppCredentialHandleIssue | null
 	} = {},
@@ -1093,6 +1143,12 @@ async function issueClient(
 				: (ctx.packageAppAuthority?.issue ?? {})),
 		},
 	})
+	// Profile probes resolve without issuing a client. Only a real open can win the first-pick race.
+	if (remember && !(await remember()))
+		throw refusal(
+			'credential_unbound',
+			'The saved credential changed. Retry the run.',
+		)
 	return {
 		handle,
 		key,
