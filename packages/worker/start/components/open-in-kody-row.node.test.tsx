@@ -34,3 +34,9 @@ test('the Mac account menu hands the current page to Kody', () => {
 	state.href = '/docs'
 	expect(renderToStaticMarkup(<OpenInKodyRow />)).toBe('')
 })
+
+test('the gallery can show the row without launching the desktop app', () => {
+	const html = renderToStaticMarkup(<OpenInKodyRow preview />)
+	expect(html).toContain('Open in Kody')
+	expect(html).not.toContain('kody://')
+})

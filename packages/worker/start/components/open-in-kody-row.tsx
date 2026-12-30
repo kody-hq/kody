@@ -3,9 +3,10 @@ import { isDesktopPage } from '../../../desktop/app-link-routes.mjs'
 import { renderIconWell, renderSwitcherRow } from './switcher-menu.tsx'
 import { useHydrated } from './use-hydrated.ts'
 
-export function OpenInKodyRow() {
+export function OpenInKodyRow({ preview = false }: { preview?: boolean }) {
 	const hydrated = useHydrated()
 	const href = useLocation({ select: (location) => location.href })
+	if (preview) return renderRow('#account-switcher', false)
 	if (
 		!hydrated ||
 		window.kodyDesktop ||
@@ -17,10 +18,17 @@ export function OpenInKodyRow() {
 	const page = new URL(href, window.location.origin)
 	if (page.origin !== window.location.origin || !isDesktopPage(page.pathname))
 		return null
+	return renderRow(
+		`kody://open${page.pathname}${page.search}${page.hash}`,
+		true,
+	)
+}
+
+function renderRow(href: string, menu: boolean) {
 	return renderSwitcherRow(
 		{
 			key: 'open-in-kody',
-			href: `kody://open${page.pathname}${page.search}${page.hash}`,
+			href,
 			label: 'Open in Kody',
 			detail: null,
 			ariaCurrent: undefined,
@@ -28,6 +36,6 @@ export function OpenInKodyRow() {
 			leading: renderIconWell('monitor'),
 			badge: null,
 		},
-		true,
+		menu,
 	)
 }

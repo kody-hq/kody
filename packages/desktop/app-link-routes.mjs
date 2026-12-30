@@ -31,19 +31,30 @@ export const appLinkComponents = [
 	inApp('/admin/*', 'Admin pages'),
 ]
 
+// Each * can span multiple path segments. Match the literal pieces in order
+// without backtracking over earlier slashes on long incoming links.
+function compilePath(pattern) {
+	const [prefix, ...parts] = pattern.split('*')
+	if (!parts.length) return (path) => path === prefix
+	const suffix = parts.pop()
+	return (path) => {
+		if (!path.startsWith(prefix) || !path.endsWith(suffix)) return false
+		let offset = prefix.length
+		for (const part of parts) {
+			const index = path.indexOf(part, offset)
+			if (index < 0) return false
+			offset = index + part.length
+		}
+		return offset <= path.length - suffix.length
+	}
+}
+
 const routes = appLinkComponents.map((component) => ({
 	exclude: component.exclude,
-	pattern: new RegExp(
-		'^' +
-			component['/']
-				.split('*')
-				.map((part) => part.replaceAll('.', '\\.'))
-				.join('.*') +
-			'$',
-	),
+	matches: compilePath(component['/']),
 }))
 
 export function isDesktopPage(pathname) {
-	const match = routes.find((route) => route.pattern.test(pathname))
+	const match = routes.find((route) => route.matches(pathname))
 	return !!match && !match.exclude
 }

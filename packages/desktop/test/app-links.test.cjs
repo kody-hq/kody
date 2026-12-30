@@ -75,3 +75,13 @@ test('the web handoff only opens eligible Kody pages', () => {
 	])
 		assert.equal(desktopPageUrl(link, origin), null, link)
 })
+
+test('long workspace paths still honor browser exclusions and exact routes', () => {
+	const { isDesktopPage } = require('../app-link-routes.mjs')
+	const path = '/@kent/pkg' + '/dir'.repeat(25000)
+	assert.equal(isDesktopPage(path), true)
+	assert.equal(isDesktopPage(path + '/raw/main/file'), false)
+	assert.equal(isDesktopPage('/account/export.json'), false)
+	assert.equal(isDesktopPage('/account/export.json/details'), true)
+	assert.equal(isDesktopPage('/accounting'), false)
+})
