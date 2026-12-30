@@ -483,6 +483,8 @@ test('stripe client reads recent paid invoices and credit notes for a subscripti
 		id: 'cn_kody',
 		invoice: 'in_latest',
 		total: 300,
+		pre_payment_amount: 0,
+		post_payment_amount: 300,
 		currency: 'usd',
 		status: 'issued',
 		metadata: {

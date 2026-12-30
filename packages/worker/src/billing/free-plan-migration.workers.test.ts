@@ -1,4 +1,5 @@
 import { env } from 'cloudflare:test'
+import { migrationPreviewInput } from '#mcp/capabilities/admin/admin-free-plan-migration.ts'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { microUsdPerCent as cent } from '#universal/credits.ts'
 import { setPaidPurchasesClosed } from '#worker/test-support/paid-purchases.ts'
@@ -52,40 +53,34 @@ async function seed(customer: string | null) {
 	return id
 }
 
-function stripe(
-	handler: (
-		url: URL,
-		method: string,
-		form: URLSearchParams,
-		headers: Headers,
-	) => unknown,
-) {
+function stripe(handler: (url: URL) => unknown) {
 	const writes: Array<string> = []
 	vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit) => {
 		const url = new URL(input)
 		const method = init.method ?? 'GET'
 		if (method !== 'GET') writes.push(`${method} ${url.pathname}`)
-		return Response.json(
-			handler(
-				url,
-				method,
-				new URLSearchParams(String(init.body)),
-				new Headers(init.headers),
-			),
-		)
+		return Response.json(handler(url))
 	})
 	return writes
 }
 
-test('requires both approval and closed purchases before touching Stripe', async () => {
-	await expect(
-		freePlanMigrationPage(testEnv, { ...subscriptionPhase, execute: true }),
-	).rejects.toThrow('explicitly confirm')
-	setPaidPurchasesClosed(false)
-	await expect(
-		freePlanMigrationPage(testEnv, { ...walletPhase, ...approval }),
-	).rejects.toThrow('Close purchases')
-})
+test.each([true, false])(
+	'rejects legacy live API and backend requests even when purchases closed is %s',
+	async (closed) => {
+		setPaidPurchasesClosed(closed)
+		const fetch = vi.fn()
+		vi.stubGlobal('fetch', fetch)
+		for (const phase of [subscriptionPhase, walletPhase]) {
+			const legacy = { ...phase, ...approval }
+			expect(migrationPreviewInput.safeParse(legacy).success).toBe(false)
+			expect(migrationPreviewInput.parse(phase).execute).toBe(false)
+			await expect(freePlanMigrationPage(testEnv, legacy)).rejects.toThrow(
+				'dry-run only',
+			)
+		}
+		expect(fetch).not.toHaveBeenCalled()
+	},
+)
 
 test('spends grants before paid credits without converting later grants into refunds', () => {
 	const entry = (id: string, kind: string, amount: number) => ({
@@ -110,7 +105,7 @@ test('spends grants before paid credits without converting later grants into ref
 	).toThrow('Unreconciled')
 })
 
-test('reads beyond the first 500 entries and clears house credits without Stripe', async () => {
+test('reads beyond the first 500 entries and preserves house credits', async () => {
 	const id = await seed(null)
 	await db
 		.prepare(
@@ -132,15 +127,13 @@ test('reads beyond the first 500 entries and clears house credits without Stripe
 		paidRefundCents: 0,
 		houseMicroUsd: 501,
 	})
-	await freePlanMigrationPage(testEnv, { ...walletPhase, ...approval }, now)
-	expect(
-		(await freePlanMigrationPage(testEnv, { ...walletPhase, ...approval }, now))
-			.totals,
-	).toMatchObject({ ledgerEntries: 502, houseMicroUsd: 0 })
+	expect(await freePlanMigrationPage(testEnv, walletPhase, now)).toEqual(
+		preview,
+	)
 	expect(fetch).not.toHaveBeenCalled()
 })
 
-test('a non-subscriber gets paid credit back once even after a lost refund response', async () => {
+test('paid credits and grants stay intact after preview and rejected execution', async () => {
 	const id = await seed(null)
 	await db
 		.prepare(
@@ -153,15 +146,7 @@ test('a non-subscriber gets paid credit back once even after a lost refund respo
 	VALUES ('payment',?1,'top_up',?2,'cs_paid','2026-12-01'),('grant',?1,'admin_grant',?3,NULL,'2026-12-02')`)
 		.bind(id, 500 * cent, 100 * cent)
 		.run()
-	const refunds: Array<{
-		status: string
-		id: string
-		amount: number
-		currency: string
-		metadata: Record<string, string | null>
-	}> = []
-	const refundKeys: Array<string | null> = []
-	const writes = stripe((url, method, form, headers) => {
+	const writes = stripe((url) => {
 		if (url.pathname === '/v1/checkout/sessions/cs_paid')
 			return {
 				id: 'cs_paid',
@@ -182,23 +167,7 @@ test('a non-subscriber gets paid credit back once even after a lost refund respo
 				amount_received: 500,
 				metadata: { kody_credit_top_up: '1', kody_org_id: id },
 			}
-		if (url.pathname === '/v1/refunds') {
-			if (method === 'GET') return { has_more: false, data: refunds }
-			expect(form.get('amount')).toBe('500')
-			refundKeys.push(headers.get('idempotency-key'))
-			refunds.push({
-				id: `re_${refunds.length}`,
-				amount: 500,
-				currency: 'usd',
-				status: 'succeeded',
-				metadata: {
-					kody_free_plan_migration: form.get(
-						'metadata[kody_free_plan_migration]',
-					),
-				},
-			})
-			throw new Error('lost response')
-		}
+		if (url.pathname === '/v1/refunds') return { has_more: false, data: [] }
 		throw new Error(url.pathname)
 	})
 	const preview = await freePlanMigrationPage(testEnv, walletPhase, now)
@@ -218,30 +187,17 @@ test('a non-subscriber gets paid credit back once even after a lost refund respo
 			.bind(id)
 			.first('balance_micro_usd')
 	expect(await balance()).toBe(600 * cent)
-	const run = () =>
-		freePlanMigrationPage(testEnv, { ...walletPhase, ...approval }, now)
-	await expect(run()).rejects.toThrow('lost response')
-	expect(await balance()).toBe(0)
-	expect((await run()).totals).toMatchObject({
-		paidRefundCents: 0,
-		houseMicroUsd: 0,
-		ledgerEntries: 4,
-	})
-	expect(writes).toEqual(['POST /v1/refunds'])
-	const [prior] = refunds
-	if (!prior) throw new Error('Expected Stripe refund')
-	prior.status = 'pending'
-	await expect(run()).rejects.toThrow('Check prior credit refund')
-	expect(writes).toHaveLength(1)
-	prior.status = 'failed'
-	await expect(run()).rejects.toThrow('lost response')
-	expect((await run()).totals.paidRefundCents).toBe(0)
-	expect(writes).toHaveLength(2)
-	expect(refundKeys[0]).toBeTruthy()
-	expect(refundKeys[1]).toBe(`${refundKeys[0]}:retry:1`)
+	await expect(
+		freePlanMigrationPage(testEnv, { ...walletPhase, ...approval }, now),
+	).rejects.toThrow('dry-run only')
+	expect(await balance()).toBe(600 * cent)
+	expect(writes).toEqual([])
 	expect(
-		await db.prepare('SELECT plan FROM orgs WHERE id=?').bind(id).first('plan'),
-	).toBe('free')
+		await db
+			.prepare('SELECT plan FROM orgs WHERE id=? AND deleted_at IS NULL')
+			.bind(id)
+			.first('plan'),
+	).toBe('pro')
 })
 
 test('preview flags past due and price-only subscriptions without canceling them', async () => {
@@ -272,11 +228,11 @@ test('preview flags past due and price-only subscriptions without canceling them
 	expect(preview.rows.every((row) => row.blocker)).toBe(true)
 	await expect(
 		freePlanMigrationPage(testEnv, { ...subscriptionPhase, ...approval }, now),
-	).rejects.toThrow('outside migration scope')
+	).rejects.toThrow('dry-run only')
 	expect(writes).toEqual([])
 })
 
-test('prorates the latest amount paid, skips other products, cancels trials and fully discounted invoices without refunds', async () => {
+test('prorates the latest amount paid and skips trials, discounts and unrelated products', async () => {
 	const id = await seed('cus_test')
 	const base = {
 		status: 'active',
@@ -286,7 +242,7 @@ test('prorates the latest amount paid, skips other products, cancels trials and 
 		cancel_at: null,
 	}
 	const notes: Array<unknown> = []
-	const writes = stripe((url, method, form) => {
+	const writes = stripe((url) => {
 		switch (url.pathname) {
 			case '/v1/subscriptions':
 				return {
@@ -320,23 +276,9 @@ test('prorates the latest amount paid, skips other products, cancels trials and 
 					currency: 'usd',
 					total: Number(url.searchParams.get('lines[0][amount]')),
 				}
-			case '/v1/credit_notes': {
-				if (method === 'GET') return { has_more: false, data: notes }
-				expect(form.get('refund_amount')).toBe('400')
-				const note = {
-					id: 'cn_test',
-					invoice: 'in_paid',
-					currency: 'usd',
-					status: 'issued',
-					total: 400,
-					metadata: { kody_free_plan_migration: '1' },
-				}
-				notes.push(note)
-				return note
-			}
+			case '/v1/credit_notes':
+				return { has_more: false, data: notes }
 			default:
-				if (method === 'DELETE')
-					return { id: url.pathname.split('/').at(-1), status: 'canceled' }
 				throw new Error(url.pathname)
 		}
 	})
@@ -347,17 +289,14 @@ test('prorates the latest amount paid, skips other products, cancels trials and 
 	])
 	expect(preview.totals.subscriptionRefundCents).toBe(400)
 	expect(writes).toEqual([])
-	await freePlanMigrationPage(
-		testEnv,
-		{ ...subscriptionPhase, ...approval },
-		now,
-	)
-	expect(writes).toEqual([
-		'POST /v1/credit_notes',
-		'DELETE /v1/subscriptions/sub_paid',
-		'DELETE /v1/subscriptions/sub_trial',
-		'DELETE /v1/subscriptions/sub_promo',
-	])
+	notes.push({
+		id: 'cn_test',
+		invoice: 'in_paid',
+		currency: 'usd',
+		status: 'issued',
+		total: 400,
+		metadata: { kody_free_plan_migration: '1' },
+	})
 	expect(
 		(await freePlanMigrationPage(testEnv, subscriptionPhase, now)).totals
 			.subscriptionRefundCents,

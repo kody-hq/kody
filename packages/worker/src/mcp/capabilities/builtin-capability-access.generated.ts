@@ -479,7 +479,7 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		'adminFreePlanMigration',
 		{
 			domain: 'admin',
-			readOnly: false,
+			readOnly: true,
 			contextRuns: 'deny',
 			requiredRole: 'admin',
 		},

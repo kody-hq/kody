@@ -44,6 +44,7 @@ import {
 	billingPortalMutationOptions,
 } from '../billing-checkout.ts'
 import { ReferredByPanel } from './account-billing-referred-by.tsx'
+import { SubscriptionSwitch } from './subscription-switch.tsx'
 import { loadBillingReferrals } from '#start/server/account-collections'
 import { PageSection } from '../components/page-section.tsx'
 import { createPageQuery } from '../page-query.ts'
@@ -487,6 +488,17 @@ export function AccountBillingPage({
 						) : null}
 					</AccountManagementPanel>
 
+					{billing.configured &&
+					(billing.switchAvailability === 'pending' ||
+						(billing.switchAvailability === 'eligible' &&
+							billing.stripePlan &&
+							billing.subscriptionStatus === 'active')) ? (
+						<SubscriptionSwitch
+							key={payload.org.slug}
+							orgSlug={payload.org.slug}
+							recovering={billing.switchAvailability === 'pending'}
+						/>
+					) : null}
 					<PageSection
 						query={billingReferralsQuery(actorKey, {
 							orgSlug: payload.org.slug,
