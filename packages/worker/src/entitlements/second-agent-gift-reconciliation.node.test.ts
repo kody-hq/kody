@@ -97,6 +97,31 @@ test('a full page of fast, ineligible listings makes progress without KV checkpo
 	}
 })
 
+test('the sweep reads grants in production and never on a preview stack', async () => {
+	const f = fixture()
+	try {
+		f.add('person-0')
+		const run = (SENTRY_ENVIRONMENT: string) =>
+			reconcileSecondAgentStandardGifts({
+				env: { ...f.env, SENTRY_ENVIRONMENT } as Env,
+				now,
+			})
+		expect(await run('preview')).toEqual({
+			status: 'skipped',
+			reason: 'non_production',
+		})
+		expect(f.helpers.listUserGrants).not.toHaveBeenCalled()
+		expect(f.gift('person-0')?.granted).toBeNull()
+		expect(await run('production')).toEqual({
+			scanned: 1,
+			granted: 1,
+			failed: 0,
+		})
+	} finally {
+		f.sqlite.close()
+	}
+})
+
 test('bounded sweep continues beyond a failed person, wraps, and repairs missed grants without extending gifts', async () => {
 	const f = fixture()
 	for (let i = 0; i < 10; i++) f.add(`person-${i}`)

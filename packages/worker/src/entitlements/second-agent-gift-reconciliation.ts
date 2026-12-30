@@ -1,4 +1,5 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { isNonProductionRuntime } from '#app/deployment-env.ts'
 import { countConnectedAgentEcosystems } from '#universal/onboarding-agent-ecosystems.ts'
 import { loadInboundMcpAgentKinds } from '#worker/connected-mcp-agents.ts'
 import type { OAuthGrantListHelpers } from '#worker/oauth-grants.ts'
@@ -17,11 +18,17 @@ const batchSize = 8
  * replaying the same batch every tick.
  * D1 supports per-person checkpoints even when listings finish milliseconds
  * apart. The conditional gift write makes a repeated scan harmless.
+ *
+ * Skipped outside production: release probes sign the same person in on every
+ * deploy, and each tick would reread all of that person's grants from KV.
  */
 export async function reconcileSecondAgentStandardGifts(input: {
 	env: Env
 	now: Date
 }) {
+	if (isNonProductionRuntime(input.env)) {
+		return { status: 'skipped', reason: 'non_production' } as const
+	}
 	const helpers = await resolveOAuthHelpers<OAuthGrantListHelpers>(input.env)
 	if (!helpers) {
 		throw new Error('Second-agent gift reconciliation requires OAuth storage.')
