@@ -259,6 +259,42 @@ export async function ensureOrgLimitOverridesTestTable(db: D1Database) {
  * account on the purchasable Pro (including gift and referral overlays).
  */
 async function ensureCreditWalletsTestTable(db: D1Database) {
+	// Admission includes current-month Pro overages from the ledger.
+	await db
+		.prepare(
+			`CREATE TABLE IF NOT EXISTS credit_ledger_entries (
+	id TEXT PRIMARY KEY NOT NULL,
+	user_id TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('top_up', 'auto_refill', 'admin_grant', 'debit')),
+	amount_micro_usd INTEGER NOT NULL,
+	meter TEXT,
+	month TEXT,
+	units INTEGER,
+	stripe_reference TEXT,
+	granted_by_user_id TEXT,
+	note TEXT,
+	created_at TEXT NOT NULL,
+	idempotency_key TEXT
+)`,
+		)
+		.run()
+	await db
+		.prepare(`CREATE TABLE IF NOT EXISTS tracked_usage_start (
+		singleton INTEGER PRIMARY KEY, started_at TEXT NOT NULL
+	)`)
+		.run()
+	await db
+		.prepare(
+			"INSERT OR IGNORE INTO tracked_usage_start VALUES (1, '2026-01-01T00:00:00.000Z')",
+		)
+		.run()
+	await db
+		.prepare(`CREATE TABLE IF NOT EXISTS tracked_usage_checkpoints (
+		org_id TEXT NOT NULL, month TEXT NOT NULL, cost_nanos INTEGER NOT NULL,
+		covered_nanos INTEGER NOT NULL, paid_micro INTEGER NOT NULL,
+		PRIMARY KEY (org_id, month)
+	)`)
+		.run()
 	await db
 		.prepare(
 			`CREATE TABLE IF NOT EXISTS credit_wallets (

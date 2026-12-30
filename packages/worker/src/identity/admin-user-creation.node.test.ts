@@ -108,17 +108,12 @@ test('adminCreateUserWithPasswordSetup creates verified user and seven-day setup
 				 FROM credit_ledger_entries WHERE user_id = ?`,
 			)
 			.get(row.personal_org_id),
-	).toEqual({
-		id: `signup_welcome:${row.personal_org_id}`,
-		kind: 'admin_grant',
-		amount_micro_usd: 5_000_000,
-		granted_by_user_id: null,
-	})
+	).toBeUndefined()
 	expect(
 		sqlite
 			.prepare(`SELECT balance_micro_usd FROM credit_wallets WHERE user_id = ?`)
 			.get(row.personal_org_id),
-	).toEqual({ balance_micro_usd: 5_000_000 })
+	).toBeUndefined()
 	expect(
 		sqlite
 			.prepare(

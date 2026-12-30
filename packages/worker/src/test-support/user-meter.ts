@@ -289,6 +289,13 @@ export function createInMemoryUserMeterEnv() {
 		}
 
 		return {
+			async exhaustedUsageOrg() {
+				return null
+			},
+			async trackedUsageSnapshot() {
+				return { cost: 0, covered: 0, allowanceCents: 0 }
+			},
+			async addTrackedUsage() {},
 			async initialize(input: {
 				resource: string
 				day: string

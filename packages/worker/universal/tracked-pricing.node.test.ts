@@ -1,3 +1,5 @@
+import { planLimits } from './plans.ts'
+import { monthlyCreditCapCents } from './usage-credit-policy.ts'
 import { expect, test } from 'vitest'
 import { nanosPerDollar, usageCreditNanos } from './tracked-pricing.ts'
 
@@ -49,4 +51,45 @@ test('missing counts and unattributed CPU cannot bill the publisher', () => {
 	expect(
 		usageCreditNanos({ eventType: 'dynamic_worker_cpu', cpuMs: 50_000_000 }),
 	).toBe(0)
+})
+
+test('each priced input reaches the same aggregate safety ceiling', () => {
+	const limits = planLimits.free
+	const ceiling = monthlyCreditCapCents * (nanosPerDollar / 100)
+	expect(ceiling).toBe(2_500 * nanosPerDollar)
+	expect(limits.maxTrackedCostCentsPerMonth).toBe(50_000)
+	expect(
+		limits.maxWorkerComputeDaysPerMonth *
+			usageCreditNanos({ eventType: 'dynamic_worker_day' }),
+	).toBe(ceiling)
+	for (const cpuMs of [
+		limits.maxDynamicWorkerCpuMsSafetyCapPerMonth,
+		limits.maxCustomerCodeCpuMsSafetyCapPerMonth,
+	]) {
+		expect(
+			usageCreditNanos({
+				eventType: 'dynamic_worker_cpu',
+				surface: 'sandbox',
+				cpuMs,
+			}),
+		).toBe(ceiling)
+	}
+	expect(
+		usageCreditNanos({
+			eventType: 'durable_object_rows_read',
+			eventCount: limits.maxDurableObjectRowsReadSafetyCapPerMonth,
+		}),
+	).toBe(ceiling)
+	expect(
+		usageCreditNanos({
+			eventType: 'durable_object_platform_rows_read',
+			eventCount: limits.maxDurableObjectPlatformRowsReadPerMonth,
+		}),
+	).toBe(ceiling)
+	expect(
+		usageCreditNanos({
+			eventType: 'durable_object_rows_written',
+			eventCount: 500_000_000,
+		}),
+	).toBe(ceiling)
 })

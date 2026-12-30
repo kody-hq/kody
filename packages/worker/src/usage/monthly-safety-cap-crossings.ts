@@ -22,6 +22,10 @@ import {
 	type MonthlySafetyCapUsage,
 	type MonthlySafetyCapUtilization,
 } from '#universal/monthly-safety-caps.ts'
+import {
+	resolveUserPlanFromRow,
+	type UserEntitlementRow,
+} from '#worker/entitlements/service.ts'
 import { applyLimitOverrides, resolvePlanLimits } from '#universal/plans.ts'
 import {
 	readActiveOrgLimitOverrides,
@@ -82,9 +86,18 @@ async function resolveOrgCaps(
 	orgId: string,
 	now: Date,
 ): Promise<MonthlySafetyCapPlanLimits> {
+	const [row, overrides] = await Promise.all([
+		db
+			.prepare(`SELECT plan, stripe_plan, entitlement_ladder,
+			second_agent_standard_gift_expires_at, referral_standard_credit_expires_at
+			FROM orgs WHERE id = ? AND deleted_at IS NULL AND deleting_at IS NULL`)
+			.bind(orgId)
+			.first<UserEntitlementRow>(),
+		readActiveOrgLimitOverrides(db, orgId, now, utcMonthKey(now)),
+	])
 	return applyLimitOverrides(
-		resolvePlanLimits('free'),
-		await readActiveOrgLimitOverrides(db, orgId, now, utcMonthKey(now)),
+		resolvePlanLimits(row ? resolveUserPlanFromRow(row, now).plan : 'free'),
+		overrides,
 		now,
 	)
 }

@@ -3,10 +3,12 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { beforeEach, expect, onTestFinished, test } from 'vitest'
+import { beforeEach, expect, test } from 'vitest'
 import { applyAdminOrgLimitOverrideChanges } from '#worker/admin/org-limit-overrides.ts'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
 import { isMonthlySafetyCapError } from '#worker/entitlements/errors.ts'
+import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
+import { assertWithinMonthlySafetyCaps } from './monthly-safety-caps.ts'
 import {
 	assertWithinComputeInclude,
 	consumeDailyEntitlement,
@@ -89,7 +91,10 @@ async function ensureSchema() {
 	).run()
 }
 
-async function seedOrg(label: string): Promise<SeededOrg> {
+async function seedOrg(
+	label: string,
+	plan: 'free' | 'standard' = 'standard',
+): Promise<SeededOrg> {
 	await ensureSchema()
 	const email = `${label}-${crypto.randomUUID()}@example.com`
 	const stableUserId = testStableUserIdFromEmail(email)
@@ -110,7 +115,7 @@ async function seedOrg(label: string): Promise<SeededOrg> {
 	await provisionPersonalOrg(env.APP_DB, {
 		stableUserId,
 		username,
-		plan: 'free',
+		plan,
 		stripeCustomerId: null,
 		stripePlan: null,
 		stripeCreditsEligible: 0,
@@ -211,6 +216,22 @@ function outboundFetch(org: SeededOrg, at = now) {
 	})
 }
 
+function fallbackCheck(org: SeededOrg) {
+	return assertWithinMonthlySafetyCaps({
+		db: env.APP_DB,
+		orgId: org.stableUserId,
+		entitlement: {
+			plan: 'standard',
+			ladder: 'public',
+			creditWallet: 'none',
+			limitOverrides: [],
+		},
+		overridesLive: false,
+		surface: 'daily_entitlement',
+		now,
+	})
+}
+
 async function caught(promise: Promise<unknown>) {
 	return await promise.then(
 		() => null,
@@ -218,74 +239,15 @@ async function caught(promise: Promise<unknown>) {
 	)
 }
 
-test.each([
-	{ offset: 1, days: 999, cap: null },
-	{ offset: 1, days: 1000, cap: 200 },
-	{ offset: 0, days: 1499, cap: null },
-	{ offset: -1, days: 1500, cap: 300 },
-	{ offset: 0, days: 1500, cap: null, note: '2026-02-30T00:00:00.000Z' },
-	{ offset: 0, days: 1500, cap: null, note: '2026-02-28' },
-	{ offset: 0, days: 1500, cap: null, note: 'invalid' },
-])(
-	'temporary tracked cost stop %#: creation offset $offset ms and $days days',
-	async ({ offset, days, cap, note }) => {
-		const org = await seedOrg('cost-stop')
-		const key = 'temporary-tracked-cost-cap'
-		onTestFinished(async () => {
-			await env.APP_DB.prepare(
-				'DELETE FROM feature_flag_org_overrides WHERE flag_key = ?',
-			)
-				.bind(key)
-				.run()
-			await env.APP_DB.prepare('DELETE FROM feature_flags WHERE key = ?')
-				.bind(key)
-				.run()
-		})
-		const cutoff = note ?? new Date(now.getTime() - offset).toISOString()
-		await env.APP_DB.prepare(
-			'INSERT OR REPLACE INTO feature_flags (key, enabled, note) VALUES (?, 1, ?)',
-		)
-			.bind(key, cutoff)
-			.run()
-		await env.APP_DB.prepare(
-			"INSERT INTO usage_rollups (user_id, metric, month, event_count) VALUES (?, 'dynamic_worker_day', ?, ?)",
-		)
-			.bind(org.stableUserId, month, days)
-			.run()
-		const error = await caught(outboundFetch(org))
-		if (!cap) {
-			expect(error).toBeNull()
-			return
-		}
-		expect(error).toMatchObject({
-			details: { meter: 'tracked_cost_cents', cap, resetAt },
-		})
-		expect(String(error)).toContain(`$${cap / 100} monthly tracked cost limit`)
-		await outboundFetch(org, new Date(resetAt))
-		await env.APP_DB.prepare("UPDATE orgs SET stripe_plan = 'pro' WHERE id = ?")
-			.bind(org.stableUserId)
-			.run()
-		await outboundFetch(org)
-		await env.APP_DB.prepare('UPDATE orgs SET stripe_plan = NULL WHERE id = ?')
-			.bind(org.stableUserId)
-			.run()
-		await env.APP_DB.prepare(
-			'INSERT INTO feature_flag_org_overrides (flag_key, org_id, enabled) VALUES (?, ?, 0)',
-		)
-			.bind(key, org.stableUserId)
-			.run()
-		await outboundFetch(org)
-	},
-)
-
 test.each(monthlySafetyCapMeters)(
-	'%s at 100 percent of its monthly cap hard-stops new work with the meter, usage, cap, and reset time',
+	'without UserMeter, %s at 100 percent reports the meter, usage, cap, and reset time',
 	async (meter) => {
-		const org = await seedOrg(`cap-${meter.replaceAll('_', '-')}`)
+		const org = await seedOrg(`cap-${meter.replaceAll('_', '-')}`, 'standard')
 		const cap = monthlySafetyCapPlanLimits[monthlySafetyCaps[meter].field]
 		await setUsage(org, meter, 1)
 
-		const error = await caught(outboundFetch(org))
+		await outboundFetch(org)
+		const error = await caught(fallbackCheck(org))
 		expect(isMonthlySafetyCapError(error)).toBe(true)
 		if (!isMonthlySafetyCapError(error)) return
 		expect(error.details).toMatchObject({
@@ -312,6 +274,15 @@ test.each(monthlySafetyCapMeters)(
 	},
 )
 
+test.each(monthlySafetyCapMeters)(
+	'Free admission uses exact credits when sampled %s exceeds its historical threshold',
+	async (meter) => {
+		const org = await seedOrg('free-cap', 'free')
+		await setUsage(org, meter, 10)
+		expect(await caught(outboundFetch(org))).toBeNull()
+	},
+)
+
 test('usage under every cap is let through', async () => {
 	const org = await seedOrg('cap-under')
 	for (const meter of monthlySafetyCapMeters) {
@@ -334,7 +305,7 @@ test('with enforcement off for an org, a reached cap is logged and work continue
 		.run()
 	await setUsage(org, 'executes', 1)
 
-	expect(await caught(outboundFetch(org))).toBeNull()
+	expect(await caught(fallbackCheck(org))).toBeNull()
 	expect(consoleInfo).toHaveBeenCalledWith(
 		'monthly-safety-cap-would-reject',
 		expect.stringContaining('"meter":"executes"'),
@@ -373,8 +344,13 @@ test('a reached cap stops every gated entry point, and last month does not count
 	}
 
 	const stopped = await seedOrg('cap-surfaces-stopped')
-	await setUsage(stopped, 'executes', 1)
 	const stoppedId = ownerIdFromStored(stopped.stableUserId)
+	await userMeterRpc({ env, userId: stoppedId }).addTrackedUsage({
+		id: crypto.randomUUID(),
+		sentAtMs: Date.now(),
+		at: now.toISOString(),
+		nanos: 2_500_000_000_000,
+	})
 	const stoppedAttempts = [
 		outboundFetch(stopped),
 		consumeExecuteUniqueWorkerDay({
@@ -402,7 +378,8 @@ test('a reached cap stops every gated entry point, and last month does not count
 	for (const error of await Promise.all(stoppedAttempts.map(caught))) {
 		expect(isMonthlySafetyCapError(error)).toBe(true)
 		if (isMonthlySafetyCapError(error)) {
-			expect(error.details.meter).toBe('executes')
+			expect(error.details.meter).toBe('tracked_cost_cents')
+			expect(error.details.cap).toBe(250_000)
 		}
 	}
 	// The next month starts clean.
@@ -411,12 +388,12 @@ test('a reached cap stops every gated entry point, and last month does not count
 	).toBeNull()
 })
 
-test('an admin override raises one org past the cap right away, and only that org', async () => {
+test('without UserMeter an admin override raises only the selected org', async () => {
 	const org = await seedOrg('cap-raised')
 	const other = await seedOrg('cap-not-raised')
 	await setUsage(org, 'job_runs', 1.5)
 	await setUsage(other, 'job_runs', 1.5)
-	expect(isMonthlySafetyCapError(await caught(outboundFetch(org)))).toBe(true)
+	expect(isMonthlySafetyCapError(await caught(fallbackCheck(org)))).toBe(true)
 
 	await applyAdminOrgLimitOverrideChanges({
 		db: env.APP_DB,
@@ -433,8 +410,8 @@ test('an admin override raises one org past the cap right away, and only that or
 		reason: 'raised after reaching out',
 		now,
 	})
-	expect(await caught(outboundFetch(org))).toBeNull()
-	const error = await caught(outboundFetch(other))
+	expect(await caught(fallbackCheck(org))).toBeNull()
+	const error = await caught(fallbackCheck(other))
 	expect(isMonthlySafetyCapError(error)).toBe(true)
 })
 
@@ -461,14 +438,14 @@ function raiseExecuteCap(org: SeededOrg, at: Date, reason: string) {
 	})
 }
 
-test('compute stops when another isolate removes a cached raised cap', async () => {
+test('without UserMeter compute stops when another isolate removes a cached raised cap', async () => {
 	const org = await seedOrg('cap-removed')
 	await setUsage(org, 'executes', 1.5)
 	await raiseExecuteCap(org, now, 'temporary increase')
 	const check = () =>
 		assertWithinComputeInclude({
 			db: env.APP_DB,
-			env,
+			env: {},
 			userId: ownerIdFromStored(org.stableUserId),
 			now,
 		})

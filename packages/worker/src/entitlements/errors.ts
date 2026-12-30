@@ -1,4 +1,5 @@
 import { arePaidPurchasesClosed } from '#worker/billing/paid-purchases.ts'
+import { allowanceRenewal } from '#universal/usage-credit-policy.ts'
 import {
 	buildMonthlySafetyCapMessage,
 	buildMonthlySafetyCapNextStep,
@@ -6,6 +7,7 @@ import {
 	monthlySafetyCaps,
 	type MonthlySafetyCapErrorDetails,
 } from '#universal/monthly-safety-caps.ts'
+import { orgCreditsPath, orgBillingPath } from '#universal/org-pages.ts'
 import {
 	accountCreditsPath,
 	buildComputeOverageCreditsGuidance,
@@ -19,7 +21,6 @@ import {
 	nextUtcDayStart,
 	nextUtcWeekStart,
 } from '@kody-internal/shared/date-keys.ts'
-import { orgBillingPath } from '#universal/org-pages.ts'
 import { preferLocalExecuteLimitGuidance } from '#universal/prefer-local-cli-execute.ts'
 import { routes } from '#universal/routes.ts'
 import {
@@ -476,7 +477,8 @@ export const computeOverageLimitErrorCode =
 
 export type ComputeOverageLimitErrorDetails = {
 	code: typeof computeOverageLimitErrorCode
-	resource: ComputeOverageWarningResource
+	resource: ComputeOverageWarningResource | 'tracked_cost_cents'
+	creditsPath?: string
 	plan: PlanName
 	limit: number
 	current: number
@@ -511,6 +513,10 @@ function creditWalletForStatus(
 function buildComputeOverageLimitMessage(
 	details: ComputeOverageLimitErrorDetails,
 ) {
+	if (details.resource === 'tracked_cost_cents') {
+		const interval = allowanceRenewal === 'monthly' ? 'Monthly' : 'One-time'
+		return `${interval} $${details.limit / 100} usage allowance exhausted. ${details.upgradeHint}`
+	}
 	const label = computeOverageWarningResourceLabels[details.resource]
 	const unit = computeOverageUnitLabels[details.resource]
 	return `${label} include used up: your "${details.plan}" plan includes ${formatCount(details.limit)} ${unit} this UTC month and you have used ${formatCount(details.current)}. ${details.upgradeHint}`
@@ -519,6 +525,20 @@ function buildComputeOverageLimitMessage(
 export function parseComputeOverageLimitMessage(
 	message: string,
 ): ComputeOverageLimitErrorDetails | null {
+	const allowance =
+		/^(?:Monthly|One-time) \$(\d+(?:\.\d{1,2})?) usage allowance exhausted\. /.exec(
+			message,
+		)
+	if (allowance) {
+		const limit = Math.round(Number(allowance[1]) * 100)
+		if (!Number.isSafeInteger(limit)) return null
+		return {
+			...trackedCostDenial,
+			limit,
+			current: limit,
+			upgradeHint: message.slice(allowance[0].length),
+		}
+	}
 	const names: Array<{
 		resource: ComputeOverageWarningResource
 		label: string
@@ -572,8 +592,29 @@ function parseCount(value: string | undefined) {
 	return Number.isSafeInteger(count) ? count : null
 }
 
+const trackedCostDenial = {
+	code: computeOverageLimitErrorCode,
+	resource: 'tracked_cost_cents',
+	plan: 'free',
+	creditsStatus: 'add_credits',
+	whatCounts:
+		'Worker days, verified customer CPU and Durable Object rows read and written.',
+} as const
+
 export class ComputeOverageLimitError extends Error {
 	readonly details: ComputeOverageLimitErrorDetails
+
+	static trackedCost(slug: string, allowanceCents: number) {
+		const renewalHint =
+			allowanceRenewal === 'monthly' ? ' or wait for the next UTC month' : ''
+		return new ComputeOverageLimitError({
+			...trackedCostDenial,
+			limit: allowanceCents,
+			current: allowanceCents,
+			creditsPath: orgCreditsPath(slug),
+			upgradeHint: `No prepaid credits remain. Buy credits at https://kody.codes${orgCreditsPath(slug)}${renewalHint}.`,
+		})
+	}
 
 	constructor(
 		details: Omit<
@@ -584,6 +625,20 @@ export class ComputeOverageLimitError extends Error {
 			upgradeHint?: string
 		},
 	) {
+		if (details.resource === 'tracked_cost_cents') {
+			const denial = {
+				...trackedCostDenial,
+				limit: details.limit,
+				current: details.current,
+				...(details.creditsPath ? { creditsPath: details.creditsPath } : {}),
+				upgradeHint:
+					details.upgradeHint ?? 'Buy credits in organization billing.',
+			}
+			super(buildComputeOverageLimitMessage(denial))
+			this.name = 'ComputeOverageLimitError'
+			this.details = denial
+			return
+		}
 		const visibility = computeOverageResourceVisibility[details.resource]
 		const guidance = arePaidPurchasesClosed()
 			? null

@@ -21,7 +21,7 @@ import {
 	planNames,
 } from './plans.ts'
 
-test('the cap table carries the eleven agreed monthly caps on every plan', () => {
+test('subscription plans retain their eleven agreed monthly caps', () => {
 	const caps = Object.fromEntries(
 		monthlySafetyCapMeters.map((meter) => [
 			meter,
@@ -42,6 +42,7 @@ test('the cap table carries the eleven agreed monthly caps on every plan', () =>
 		outbound_fetches: 20_000_000,
 	})
 	for (const plan of planNames) {
+		if (plan === 'free') continue
 		expect(planLimits[plan]).toMatchObject(monthlySafetyCapPlanLimits)
 	}
 })
@@ -51,7 +52,7 @@ test('every cap has its own admin override key that raises only that cap', () =>
 	for (const meter of monthlySafetyCapMeters) {
 		const { limitKey, field } = monthlySafetyCaps[meter]
 		expect(limitOverrideKeys).toContain(limitKey)
-		const raised = applyLimitOverrides(planLimits.free, [
+		const raised = applyLimitOverrides(planLimits.standard, [
 			{
 				key: limitKey,
 				value: monthlySafetyCapPlanLimits[field] * 2,
@@ -59,8 +60,8 @@ test('every cap has its own admin override key that raises only that cap', () =>
 			},
 		])
 		expect(raised[field]).toBe(monthlySafetyCapPlanLimits[field] * 2)
-		expect({ ...raised, [field]: planLimits.free[field] }).toEqual(
-			planLimits.free,
+		expect({ ...raised, [field]: planLimits.standard[field] }).toEqual(
+			planLimits.standard,
 		)
 	}
 })
@@ -207,7 +208,7 @@ test.each(monthlySafetyCapMeters)(
 	'%s stops at exactly 100 percent of its cap and not one unit before',
 	(meter) => {
 		const cap = monthlySafetyCapPlanLimits[monthlySafetyCaps[meter].field]
-		const limits = planLimits.free
+		const limits = planLimits.standard
 		expect(
 			resolveMonthlySafetyCapStop({
 				limits,

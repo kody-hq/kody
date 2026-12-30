@@ -212,11 +212,13 @@ test('purchasable Pro has Max stock always; empty wallet keeps the full Pro incl
 			'empty',
 		),
 	]).toEqual([1_200, 40_000])
-	// Never below Free on any limit, at $0.
+	// Compare included limits at $0. Usage orgs have separate credit thresholds.
 	const belowFree = (
-		Object.keys(planLimits.free) as Array<keyof typeof planLimits.free>
+		Object.keys(proCreditsPlanLimits) as Array<
+			keyof typeof proCreditsPlanLimits
+		>
 	).filter((key) => {
-		const free = planLimits.free[key]
+		const free = proCreditsPlanLimits[key]
 		const pro = empty[key]
 		if (key === 'minJobIntervalMs') return (pro ?? 0) > (free ?? 0)
 		return pro !== null && free !== null && pro < free
