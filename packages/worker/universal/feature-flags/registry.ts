@@ -156,7 +156,7 @@ export const featureFlagDefinitions = [
 		removeWhen:
 			'Remove after build providers and sandboxed team commands are generally available.',
 		description:
-			'Owner-approved build providers, static asset uploads and sandboxed host commands for non-personal execution context runs.',
+			'Owner-approved build providers, builder-generated asset uploads and sandboxed host commands for non-personal execution context runs.',
 	},
 	{
 		key: 'ci-oidc-exchange',
