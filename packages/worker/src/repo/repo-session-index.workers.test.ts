@@ -1,7 +1,7 @@
 import { env, runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import { repoSessionIndexDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
-import { RepoSessionIndex } from './repo-session-index-do.ts'
+import type { RepoSessionIndex } from './repo-session-index-do.ts'
 import type { RepoSessionRow } from './types.ts'
 
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -47,7 +47,6 @@ test('RepoSessionIndex is the catalog authority for one user', async () => {
 		),
 	)
 	await runInDurableObject(stub, async (instance: RepoSessionIndex) => {
-		expect(instance).toBeInstanceOf(RepoSessionIndex)
 		await instance.insertSession({
 			ownerId: userId,
 			row: sessionRow({

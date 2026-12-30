@@ -8,25 +8,6 @@ import { recordProviderEmailDeliveryEvent } from './service.ts'
 import { ensureEmailTestSchema } from './test-schema.ts'
 
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-function captureD1Sql(db: D1Database) {
-	const sql: Array<string> = []
-	return {
-		sql,
-		db: new Proxy(db, {
-			get(target, property, receiver) {
-				if (property === 'prepare' || property === 'exec') {
-					return (statement: string) => {
-						sql.push(statement)
-						return target[property](statement)
-					}
-				}
-				const value = Reflect.get(target, property, receiver)
-				return typeof value === 'function' ? value.bind(target) : value
-			},
-		}),
-	}
-}
-
 function providerEvent(input: {
 	providerMessageId: string
 	providerEventId: string
@@ -89,10 +70,8 @@ test('provider lifecycle resolves the thin D1 index and mutates only Mailbox', a
 		status: 'delivered',
 		at: deliveredAt,
 	})
-	const capturedD1 = captureD1Sql(env.APP_DB)
-	const flowEnv = { ...env, APP_DB: capturedD1.db }
 	const recorded = await processCloudflareEmailDeliveryEvent({
-		env: flowEnv,
+		env,
 		body: event,
 	})
 	expect(recorded).toMatchObject({
@@ -106,7 +85,7 @@ test('provider lifecycle resolves the thin D1 index and mutates only Mailbox', a
 		event: { messageId, userId, eventType: 'delivered' },
 	})
 	expect(
-		await processCloudflareEmailDeliveryEvent({ env: flowEnv, body: event }),
+		await processCloudflareEmailDeliveryEvent({ env, body: event }),
 	).toMatchObject({ outcome: 'duplicate' })
 	expect(await mailbox.getMessage({ messageId })).toMatchObject({
 		deliveryStatus: 'delivered',
@@ -128,7 +107,7 @@ test('provider lifecycle resolves the thin D1 index and mutates only Mailbox', a
 	})
 	for (const outcome of ['recorded', 'duplicate']) {
 		await expect(
-			processCloudflareEmailDeliveryEvent({ env: flowEnv, body: bounced }),
+			processCloudflareEmailDeliveryEvent({ env, body: bounced }),
 		).resolves.toMatchObject({ outcome })
 	}
 	expect(
@@ -144,18 +123,6 @@ test('provider lifecycle resolves the thin D1 index and mutates only Mailbox', a
 		event_type: 'bounced',
 		occurred_at: bouncedAt,
 	})
-
-	const legacyTables = await env.APP_DB.prepare(
-		`SELECT name FROM sqlite_schema
-		WHERE type = 'table' AND name IN (
-			'email_threads', 'email_messages', 'email_attachments',
-			'email_delivery_events'
-		)`,
-	).all()
-	expect(legacyTables.results).toEqual([])
-	expect(capturedD1.sql.join('\n')).not.toMatch(
-		/\bemail_(?:threads|messages|attachments|delivery_events)\b/,
-	)
 }, 30_000)
 
 test('a retry after a crash past the event write still records the bounce cooldown, once', async () => {

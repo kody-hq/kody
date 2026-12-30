@@ -257,7 +257,11 @@ test('static dependent summary runs JSON dependency queries against D1', async (
 	)
 	expect(summary.items[0]).toEqual(
 		expect.objectContaining({
+			package_id: `package-b-${unique}`,
+			kody_id: `package-b-${unique}`,
 			name: `@kentcdodds/package-b-${unique}`,
+			source_id: sourceOf('b'),
+			published_commit: 'commit-b',
 			stale: true,
 			artifact_count: 7,
 			entrypoints_truncated: true,

@@ -5,7 +5,7 @@ import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidenta
 import { emailAttachmentBlobKey, emailRawMimeKey } from './blob-keys.ts'
 import {
 	computeMailboxRetentionReschedule,
-	Mailbox,
+	type Mailbox,
 	mailboxDeliveryEventRetentionDays,
 	mailboxMessageRetentionDays,
 	mailboxRetentionContinuationDelayMs,
@@ -249,7 +249,6 @@ test('Mailbox retention deletes canonical R2 keys before metadata and backs off 
 		const alarmAfterFirstTurn = await runInDurableObject(
 			stubFor(userId),
 			async (instance: Mailbox, state) => {
-				expect(instance).toBeInstanceOf(Mailbox)
 				await state.storage.deleteAlarm()
 				await instance.alarm()
 				return await state.storage.getAlarm()

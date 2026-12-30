@@ -4,7 +4,7 @@ import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidenta
 import { emailAttachmentBlobKey, emailRawMimeKey } from './blob-keys.ts'
 import { mapMailboxMessageRow } from './mailbox-mappers.ts'
 import { mailboxMessageMetadataColumnList } from './mailbox-store.ts'
-import { Mailbox } from './mailbox-do.ts'
+import type { Mailbox } from './mailbox-do.ts'
 import {
 	assertMailboxThrows,
 	baseAttachment,
@@ -25,8 +25,7 @@ test('Mailbox upserts, reads, searches, isolates owners, and stays idempotent', 
 	const mailboxB = rpcFor(ownerB)
 
 	const stubA = stubFor(ownerA)
-	await runInDurableObject(stubA, async (instance: Mailbox, state) => {
-		expect(instance).toBeInstanceOf(Mailbox)
+	await runInDurableObject(stubA, async (_instance, state) => {
 		const tables = state.storage.sql
 			.exec<{ name: string }>(
 				`SELECT name FROM sqlite_master

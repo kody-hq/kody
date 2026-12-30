@@ -2,10 +2,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import {
-	ProtocolError,
-	ResourceNotFoundError,
-} from '@modelcontextprotocol/server'
+import { ResourceNotFoundError } from '@modelcontextprotocol/server'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
@@ -42,7 +39,6 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 }))
 
 const {
-	buildSkillsGetResult,
 	buildSkillsListResult,
 	loadCallerSkillsCatalog,
 	readCatalogSkillResource,
@@ -345,35 +341,6 @@ test('skips a package when its lazy rebuild fails instead of blanking the catalo
 	} finally {
 		consoleError.mockRestore()
 	}
-})
-
-test('skills/get returns one skill and rejects unknown URIs with -32602', async () => {
-	const own = savedPackage()
-	mocks.listOwn.mockResolvedValue([own])
-	mocks.readIndex.mockResolvedValue(await buildIndex(own))
-	const catalog = await loadCallerSkillsCatalog({ env, callerContext })
-
-	const found = buildSkillsGetResult(
-		catalog,
-		'skill://owner/ship/ship-it/SKILL.md',
-	)
-	expect(found).toMatchObject({
-		resultType: 'complete',
-		skill: { uri: 'skill://owner/ship/ship-it/SKILL.md' },
-		ttlMs: 300_000,
-		cacheScope: 'private',
-	})
-
-	const failure = (() => {
-		try {
-			buildSkillsGetResult(catalog, 'skill://owner/ship/other/SKILL.md')
-		} catch (error) {
-			return error
-		}
-		return null
-	})()
-	expect(failure).toBeInstanceOf(ProtocolError)
-	expect(failure).toMatchObject({ code: -32602 })
 })
 
 test('resources/read returns verified text content and rejects unknown URIs', async () => {

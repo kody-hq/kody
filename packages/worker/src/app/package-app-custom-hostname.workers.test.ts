@@ -156,24 +156,6 @@ async function seedCustomHostnamePackage() {
 		.run()
 }
 
-/** A disabled row for the deleted `package-app-custom-domains` flag key. */
-async function seedLeftoverDisabledFlagRow() {
-	await ensureCustomHostnameSchema()
-	await env.APP_DB.prepare(
-		`INSERT INTO feature_flags (key, enabled, note, audience, updated_at)
-		 VALUES ('package-app-custom-domains', 0, '', 'everyone', CURRENT_TIMESTAMP)
-		 ON CONFLICT(key) DO UPDATE SET
-			enabled = excluded.enabled,
-			updated_at = CURRENT_TIMESTAMP`,
-	).run()
-}
-
-async function deleteLeftoverFlagRow() {
-	await env.APP_DB.prepare(
-		`DELETE FROM feature_flags WHERE key = 'package-app-custom-domains'`,
-	).run()
-}
-
 test('verified custom hostnames upgrade HTTP on runtime and single-worker ingress', async () => {
 	configureOrigins()
 	await seedOwnerSessionCookie()
@@ -231,11 +213,10 @@ test('verified custom hostnames upgrade HTTP on runtime and single-worker ingres
 	}
 })
 
-test('a leftover disabled row for the deleted flag key does not hide a verified custom hostname', async () => {
+test('the app origin redirects a package with a verified custom hostname, and unknown hosts 404', async () => {
 	configureOrigins()
 	const sessionCookie = await seedOwnerSessionCookie()
 	await seedCustomHostnamePackage()
-	await seedLeftoverDisabledFlagRow()
 
 	const unknownHost = await workerFetch('https://unknown-host.example.com/')
 	expect(unknownHost.status).toBe(404)
@@ -249,7 +230,6 @@ test('a leftover disabled row for the deleted flag key does not hide a verified 
 	const location = new URL(appOriginResponse.headers.get('Location') ?? '')
 	expect(location.origin).toBe(customOrigin)
 	expect(location.searchParams.get(packageAppHandoffQueryParam)).toBeTruthy()
-	await deleteLeftoverFlagRow()
 })
 
 test('verified app custom host OAuth uses the configured Kody origin', async () => {

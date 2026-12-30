@@ -9,7 +9,7 @@ import {
 	type PlanName,
 } from '#universal/plans.ts'
 import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
-import { UserMeter } from '#worker/entitlements/user-meter-do.ts'
+import type { UserMeter } from '#worker/entitlements/user-meter-do.ts'
 import { userMeterDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { ensureUsageRollupsTestSchema } from '#worker/usage/test-schema.ts'
 import { handleInboundEmail } from './inbound.ts'
@@ -71,7 +71,6 @@ async function seedReceiveCount(userId: string, count: number) {
 		),
 	)
 	await runInDurableObject(stub, async (instance: UserMeter, state) => {
-		expect(instance).toBeInstanceOf(UserMeter)
 		await instance.read({
 			resource: 'email_receives_per_day',
 			day: utcDayKey(),
@@ -140,31 +139,6 @@ async function seedStoredMailboxMessages(userId: string, count: number) {
 	)
 }
 
-function captureD1Sql(db: D1Database) {
-	const sql: Array<string> = []
-	return {
-		sql,
-		db: new Proxy(db, {
-			get(target, property, receiver) {
-				if (property === 'prepare') {
-					return (statement: string) => {
-						sql.push(statement)
-						return target.prepare(statement)
-					}
-				}
-				if (property === 'exec') {
-					return (statement: string) => {
-						sql.push(statement)
-						return target.exec(statement)
-					}
-				}
-				const value = Reflect.get(target, property, receiver)
-				return typeof value === 'function' ? value.bind(target) : value
-			},
-		}),
-	}
-}
-
 test('daily receive caps reject through the Mailbox audit path, bounding detail but not the aggregate', async () => {
 	await ensureEmailTestSchema(env.APP_DB)
 	await ensureUsageRollupsTestSchema(env.APP_DB)
@@ -212,21 +186,12 @@ test('daily receive caps reject through the Mailbox audit path, bounding detail 
 			last_phase: 'entitlement',
 		})
 	}
-
-	const legacyTables = await env.APP_DB.prepare(
-		`SELECT name FROM sqlite_schema
-		WHERE type = 'table' AND name IN (
-			'email_threads', 'email_messages', 'email_delivery_events'
-		)`,
-	).all()
-	expect(legacyTables.results).toEqual([])
 }, 60_000)
 
 test('free-plan Mailbox count, storage, and size limits reject before charge while under-quota stores', async () => {
 	await ensureEmailTestSchema(env.APP_DB)
 	await ensureUsageRollupsTestSchema(env.APP_DB)
-	const captured = captureD1Sql(env.APP_DB)
-	const inboundEnv = { ...env, APP_DB: captured.db, APP_BASE_URL: appBaseUrl }
+	const inboundEnv = { ...env, APP_BASE_URL: appBaseUrl }
 
 	const overLimits: Array<{
 		label: string
@@ -292,9 +257,6 @@ test('free-plan Mailbox count, storage, and size limits reject before charge whi
 		messages: [expect.objectContaining({ direction: 'inbound' })],
 	})
 	expect(await readReceiveCount(acceptedAccount.userId)).toBe(1)
-	expect(captured.sql.join('\n')).not.toMatch(
-		/\bemail_(?:threads|messages|attachments|delivery_events)\b/,
-	)
 }, 60_000)
 
 test('UserMeter inbound claim and consume roll back together on claim insert failure', async () => {

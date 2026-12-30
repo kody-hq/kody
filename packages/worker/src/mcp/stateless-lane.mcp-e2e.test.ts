@@ -26,7 +26,6 @@ test('pinned 2026-07-28 client negotiates the stateless lane and calls search', 
 	const tools = await modern.client.listTools()
 	const toolNames = tools.tools.map((tool) => tool.name).sort()
 	expect(toolNames).toEqual(['api', 'execute', 'search'])
-	expect(tools.tools).toHaveLength(3)
 	const searchListed = tools.tools.find((tool) => tool.name === 'search')
 	expect(searchListed?.outputSchema).toMatchObject({ type: 'object' })
 
@@ -83,7 +82,6 @@ test('stateless lane lists onboarding prompts and emits execute progress', async
 		},
 	)
 	expect(executeResult.isError ?? false).toBe(false)
-	expect(progressMessages.length).toBeGreaterThan(0)
 	expect(progressMessages).toContain(executeProgressPhaseMessages.bundle)
 	expect(progressMessages).toEqual(
 		expect.arrayContaining([

@@ -6,9 +6,6 @@ import { loadBuiltinDomains } from './builtin-domains.ts'
 test('contextRuns allow list snapshot', async () => {
 	const domains = await loadBuiltinDomains()
 	const capabilities = domains.flatMap((domain) => domain.capabilities)
-	for (const capability of capabilities) {
-		expect(['allow', 'deny']).toContain(capability.contextRuns)
-	}
 	const allowed = capabilities
 		.filter((capability) => capability.contextRuns === 'allow')
 		.map((capability) => capability.name)

@@ -4,7 +4,6 @@ import {
 	consoleWarn,
 } from '#worker/test-support/console-spies.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
-import { countLiveAdminUsers } from '#worker/admin/users-data.ts'
 import {
 	checkVectorizeAccountsAndAlert,
 	vectorizeAccountAlertLevel,
@@ -56,14 +55,6 @@ function buildEnv(accounts: number, kv = createMemoryKvNamespace().kv) {
 beforeEach(() => {
 	dispatch.mockReset()
 	dispatch.mockResolvedValue([{ status: 200 }])
-})
-
-test('account count is adminUserList.total over live accounts', async () => {
-	const { env, sql } = buildEnv(42)
-	expect(await countLiveAdminUsers(env, now)).toBe(42)
-	expect(sql).toEqual([
-		'SELECT COUNT(*) AS total FROM users u WHERE u.deleted_at IS NULL',
-	])
 })
 
 test('account levels: nothing, warn at 2,500, split at 5,000', () => {

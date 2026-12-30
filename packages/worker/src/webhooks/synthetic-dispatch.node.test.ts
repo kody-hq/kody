@@ -3,11 +3,8 @@ import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
-import type * as InfrastructureCodes from '#worker/package-invocations/infrastructure-codes.ts'
 import type * as PackageManifest from '#worker/package-registry/manifest.ts'
 import type * as WebhookDelivery from './delivery.ts'
-import type * as WebhookHeaders from './headers.ts'
-import type * as WebhookParams from './params.ts'
 
 const mocks = vi.hoisted(() => ({
 	resolveSavedPackage: vi.fn(),
@@ -23,38 +20,6 @@ const mocks = vi.hoisted(() => ({
 			: undefined,
 	),
 	recordWebhookDelivery: vi.fn(),
-	readPreExecutionPackageInvocationInfrastructureCode: vi.fn<
-		typeof InfrastructureCodes.readPreExecutionPackageInvocationInfrastructureCode
-	>(() => null),
-	collectSafeWebhookHeaders: vi.fn<
-		typeof WebhookHeaders.collectSafeWebhookHeaders
-	>(() => ({
-		'content-type': 'application/json',
-	})),
-	buildWebhookExportParams: vi.fn<
-		typeof WebhookParams.buildWebhookExportParams
-	>((input) => ({
-		webhook: {
-			packageKodyId: input.packageKodyId,
-			name: input.webhookName,
-			receivedAt: input.receivedAt,
-		},
-		request: {
-			method: 'POST',
-			contentType: 'application/json',
-			headers: { 'content-type': 'application/json' },
-			body: input.bodyText,
-			json: input.bodyText ? JSON.parse(input.bodyText) : null,
-		},
-	})),
-	resolveWebhookParamsModeFirstArg: vi.fn<
-		typeof WebhookParams.resolveWebhookParamsModeFirstArg
-	>((json) => {
-		if (!json || typeof json !== 'object' || Array.isArray(json)) {
-			return { ok: false as const, code: 'invalid_params' as const }
-		}
-		return { ok: true as const, params: json as Record<string, unknown> }
-	}),
 }))
 
 vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
@@ -88,29 +53,6 @@ vi.mock('./delivery.ts', () => ({
 	) => mocks.readWebhookInvocationResult(...args),
 	recordWebhookDelivery: (...args: Array<unknown>) =>
 		mocks.recordWebhookDelivery(...args),
-}))
-
-vi.mock('#worker/package-invocations/infrastructure-codes.ts', () => ({
-	readPreExecutionPackageInvocationInfrastructureCode: (
-		...args: Parameters<
-			typeof InfrastructureCodes.readPreExecutionPackageInvocationInfrastructureCode
-		>
-	) => mocks.readPreExecutionPackageInvocationInfrastructureCode(...args),
-}))
-
-vi.mock('./headers.ts', () => ({
-	collectSafeWebhookHeaders: (
-		...args: Parameters<typeof WebhookHeaders.collectSafeWebhookHeaders>
-	) => mocks.collectSafeWebhookHeaders(...args),
-}))
-
-vi.mock('./params.ts', () => ({
-	buildWebhookExportParams: (
-		...args: Parameters<typeof WebhookParams.buildWebhookExportParams>
-	) => mocks.buildWebhookExportParams(...args),
-	resolveWebhookParamsModeFirstArg: (
-		...args: Parameters<typeof WebhookParams.resolveWebhookParamsModeFirstArg>
-	) => mocks.resolveWebhookParamsModeFirstArg(...args),
 }))
 
 const { dispatchSyntheticWebhookForUser } = await import('./service.ts')
@@ -294,18 +236,24 @@ test('dispatchSyntheticWebhookForUser forwards declared verification headers lik
 				'x-acme-signature': 'sig',
 				'x-acme-timestamp': '1',
 				'x-acme-delivery': 'd1',
+				'idempotency-key': 'key-1',
 			},
 		},
 	})
 
-	expect(mocks.collectSafeWebhookHeaders).toHaveBeenCalledWith(
-		expect.any(Request),
-		expect.arrayContaining([
-			'x-acme-signature',
-			'x-acme-timestamp',
-			'x-acme-delivery',
-			'Idempotency-Key',
-		]),
+	expect(mocks.dispatchWebhookInvocation).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			params: expect.objectContaining({
+				request: expect.objectContaining({
+					headers: expect.objectContaining({
+						'x-acme-signature': 'sig',
+						'x-acme-timestamp': '1',
+						'x-acme-delivery': 'd1',
+						'idempotency-key': 'key-1',
+					}),
+				}),
+			}),
+		}),
 	)
 })
 

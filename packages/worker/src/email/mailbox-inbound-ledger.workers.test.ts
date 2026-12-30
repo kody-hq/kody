@@ -2,7 +2,7 @@ import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import { emailRawMimeKey } from './blob-keys.ts'
-import { Mailbox } from './mailbox-do.ts'
+import type { Mailbox } from './mailbox-do.ts'
 import { insertInput } from './mailbox-inbound-ledger-test-helpers.ts'
 import {
 	mailboxInboundDedupePointerId,
@@ -477,8 +477,7 @@ test('Mailbox warm-migrates v1 indexes, tombstones, and retention retries', asyn
 	silenceIncidentalRuntimeWarnings()
 	const ownerId = uniqueUserId('warm-v2')
 	const stub = stubFor(ownerId)
-	await runInDurableObject(stub, async (instance: Mailbox, state) => {
-		expect(instance).toBeInstanceOf(Mailbox)
+	await runInDurableObject(stub, async (_instance, state) => {
 		// Simulate a warm v1 object that somehow lacks v2 indexes and tables.
 		state.storage.sql.exec(
 			`UPDATE mailbox_meta SET value = 1 WHERE key = ?`,

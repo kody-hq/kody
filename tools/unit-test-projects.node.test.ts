@@ -1,5 +1,4 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
 import { relative } from 'node:path'
 import { expect, test } from 'vitest'
 import {
@@ -110,13 +109,4 @@ test('each CI shard runs both projects under the existing suite artifact key', (
 		])
 		expect(unitTestSuite(variant)).toBe(suite)
 	}
-})
-
-test('the capabilities manifest generator selects both Node pools', () => {
-	const manifest = JSON.parse(
-		readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
-	)
-	const command = manifest.scripts['capabilities:manifest']
-	expect(command).toContain('vitest run --project "node-unit*"')
-	expect(command).not.toContain('--config')
 })

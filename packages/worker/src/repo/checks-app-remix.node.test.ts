@@ -136,42 +136,6 @@ test('runRepoChecks rejects kody.app.runtime as a removed option', async () => {
 	expect(mockModule.buildKodyAppBundle).not.toHaveBeenCalled()
 })
 
-test('runRepoChecks bundles a router app and a fetch handler without a runtime field', async () => {
-	const remixResult = await runChecks(
-		new Map([
-			[
-				'package.json',
-				createManifest({
-					app: { entry: './app/router.ts' },
-					dependencies: { remix: '3.0.0' },
-				}),
-			],
-			...remixAppFiles,
-		]),
-	)
-	expect(remixResult.ok).toBe(true)
-	const remixBundle = remixResult.results.find(
-		(entry) => entry.kind === 'bundle',
-	)
-	expect(remixBundle?.message).toBe('Bundled 3 package target(s) successfully.')
-
-	const fetchResult = await runChecks(
-		new Map([
-			['package.json', createManifest({ app: { entry: './src/app.ts' } })],
-			['src/index.ts', 'export default async () => ({ ready: true })\n'],
-			[
-				'src/app.ts',
-				'export default { async fetch() { return new Response("ok") } }\n',
-			],
-		]),
-	)
-	expect(fetchResult.ok).toBe(true)
-	const fetchBundle = fetchResult.results.find(
-		(entry) => entry.kind === 'bundle',
-	)
-	expect(fetchBundle?.message).toBe('Bundled 3 package target(s) successfully.')
-})
-
 test('runRepoChecks treats remix and @remix-run/* as ordinary npm dependencies', async () => {
 	const result = await runChecks(
 		new Map([

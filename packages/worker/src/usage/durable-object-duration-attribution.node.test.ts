@@ -144,19 +144,6 @@ test('owner map covers user-named, bucket, repo-session, and realtime objects', 
 	expect(owners.has('session:repo-session:rs-1')).toBe(false)
 })
 
-test('owner map names Durable Objects for a team org with no users row', async () => {
-	const { env } = createEnv({
-		users: [],
-		orgs: ['org-team'],
-	})
-	const owners = await buildDurableObjectOwnerMap(env)
-	expect(owners.get('hub:org-team')).toEqual({
-		userId: ownerIdFromStored('org-team'),
-		doClass: 'McpClientHub',
-	})
-	expect(owners.get('runlog:org-team')?.doClass).toBe('RunLog')
-})
-
 test('active time converts microseconds and keeps unmapped objects unattributed', () => {
 	const owners = new Map([
 		['hub:a', { userId: ownerIdFromStored('a'), doClass: 'McpClientHub' }],

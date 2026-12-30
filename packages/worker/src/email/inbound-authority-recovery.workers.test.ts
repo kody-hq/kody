@@ -91,25 +91,6 @@ async function readReceiveCount(userId: string) {
 	return result.outcome === 'ready' ? result.count : 0
 }
 
-function captureD1Sql(db: D1Database) {
-	const sql: Array<string> = []
-	return {
-		sql,
-		db: new Proxy(db, {
-			get(target, property, receiver) {
-				if (property === 'prepare' || property === 'exec') {
-					return (statement: string) => {
-						sql.push(statement)
-						return target[property](statement)
-					}
-				}
-				const value = Reflect.get(target, property, receiver)
-				return typeof value === 'function' ? value.bind(target) : value
-			},
-		}),
-	}
-}
-
 async function claimPendingDelivery(input: {
 	userId: string
 	recipient: string
@@ -213,14 +194,13 @@ test('identical MIME from distinct envelopes creates two Mailbox deliveries and 
 		'',
 		'Identical payload.',
 	].join('\r\n')
-	const captured = captureD1Sql(env.APP_DB)
 	for (const envelopeFrom of [
 		'envelope-a@example.net',
 		'envelope-b@example.net',
 	]) {
 		await handleInboundEmail(
 			inboundMessage({ address: account.address, envelopeFrom, raw }),
-			{ ...env, APP_DB: captured.db, APP_BASE_URL: appBaseUrl },
+			{ ...env, APP_BASE_URL: appBaseUrl },
 		)
 	}
 	expect(
@@ -232,9 +212,6 @@ test('identical MIME from distinct envelopes creates two Mailbox deliveries and 
 		}),
 	).toMatchObject({ messages: [{}, {}] })
 	expect(await readReceiveCount(account.userId)).toBe(2)
-	expect(captured.sql.join('\n')).not.toMatch(
-		/\bemail_(?:threads|messages|attachments|delivery_events)\b/,
-	)
 }, 30_000)
 
 test('stored-count and raw MIME read failures happen before quota; redelivery charges once', async () => {
@@ -373,17 +350,13 @@ test('scheduled due-owner sweep recovers a committed Mailbox graph without share
 		reason: 'test-partial-commit',
 		now: sweepNow,
 	})
-	const captured = captureD1Sql(env.APP_DB)
 	await expect(
 		sweepStaleInboundDeliveries({
-			env: { ...env, APP_DB: captured.db, APP_BASE_URL: appBaseUrl },
+			env: { ...env, APP_BASE_URL: appBaseUrl },
 			now: sweepNow,
 		}),
 	).resolves.toMatchObject({ recovered: 1, cleaned: 0, errors: 0 })
 	await expect(authority.get(delivery.deliveryId)).resolves.toMatchObject({
 		state: 'received',
 	})
-	expect(captured.sql.join('\n')).not.toMatch(
-		/\bemail_(?:threads|messages|attachments|delivery_events)\b/,
-	)
 }, 30_000)

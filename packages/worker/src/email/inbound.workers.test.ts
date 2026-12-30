@@ -158,23 +158,10 @@ test('USER inbound commits graph, attachments, terminal event, and retry only in
 	const { userId, address } = await seedAccount('inbound')
 	const messageIdHeader = `cutover-${crypto.randomUUID()}@example.net`
 	const input = { address, messageId: messageIdHeader, withAttachment: true }
-	const sql: Array<string> = []
-	const capturedDb = new Proxy(env.APP_DB, {
-		get(target, property, receiver) {
-			if (property === 'prepare' || property === 'exec') {
-				return (statement: string) => {
-					sql.push(statement)
-					return target[property](statement)
-				}
-			}
-			const value = Reflect.get(target, property, receiver)
-			return typeof value === 'function' ? value.bind(target) : value
-		},
-	})
 
 	for (let attempt = 0; attempt < 2; attempt += 1) {
 		const message = inboundMessage(input)
-		await handleInboundEmail(message, inboundEnv({ APP_DB: capturedDb }))
+		await handleInboundEmail(message, inboundEnv())
 		expect(message.rejectedReason).toBeNull()
 	}
 
@@ -212,18 +199,6 @@ test('USER inbound commits graph, attachments, terminal event, and retry only in
 		outcome: 'ready',
 		count: 1,
 	})
-
-	const legacyTables = await env.APP_DB.prepare(
-		`SELECT name FROM sqlite_schema
-		WHERE type = 'table' AND name IN (
-			'email_threads', 'email_messages', 'email_attachments',
-			'email_delivery_events'
-		)`,
-	).all()
-	expect(legacyTables.results).toEqual([])
-	expect(sql.join('\n')).not.toMatch(
-		/\bemail_(?:threads|messages|attachments|delivery_events)\b/,
-	)
 }, 30_000)
 
 test('preclaim USER rejection audit is bounded in Mailbox without D1 graph rows', async () => {

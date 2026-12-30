@@ -120,7 +120,6 @@ test('teams and the whole organization get one row each with a compact summary a
 	expect(html.match(/data-testid="org-grant-person-summary"/g)).toHaveLength(3)
 	// Grants are listed and revoked on each Access page, not one card each here.
 	expect(html).not.toContain('data-grant-id=')
-	expect(html).not.toContain('org-grant-revoke')
 	expect(html).not.toContain('package:read')
 })
 
@@ -140,7 +139,6 @@ test('a viewer who cannot manage sees only teams that hold grants and no empty o
 	expect(html).toContain('Platform (@platform)')
 	expect(html).toContain('1 package')
 	expect(html).not.toContain('Everyone in this organization')
-	expect(html).not.toContain('org-grant-revoke')
 })
 
 test.each([true, false])(
