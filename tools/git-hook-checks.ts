@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn, spawnSync, type StdioOptions } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
 	existsSync,
@@ -8,6 +8,7 @@ import {
 	rmSync,
 	symlinkSync,
 } from 'node:fs'
+import { availableParallelism, totalmem } from 'node:os'
 import { dirname, join, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
@@ -27,6 +28,7 @@ import {
 	type GitHookProvenanceCheck,
 	type ProvenanceStore,
 } from './git-hook-provenance.ts'
+import { validateConcurrency } from './validate-gate.ts'
 
 /**
  * Docs-only commits/pushes skip expensive checks. Unreadable diffs fail closed.
@@ -146,6 +148,9 @@ export function hookScripts(plan: GitHookCheckPlan) {
 	if (plan.runUnitTests) scripts.push('test:push')
 	return scripts
 }
+
+/** `grouped` prints a script's output in one piece when it exits. */
+export type HookScriptOutput = 'inherit' | 'grouped'
 
 export type HookPathListing =
 	| { paths: ReadonlyArray<string>; unlistedReason: null }
@@ -555,6 +560,43 @@ export function nativeHookTestScripts(
 	})
 }
 
+/**
+ * Groups scripts that may run together. Static checks only read the tree, and
+ * the two related-test projects run three workers each. Full suites and the
+ * CLI and desktop tests keep the machine to themselves. Machines that
+ * `validate` treats as small run everything one at a time.
+ */
+export function hookScriptBatches(
+	scripts: ReadonlyArray<string>,
+	parallel: boolean,
+): Array<Array<string>> {
+	const batches: Array<Array<string>> = []
+	let previous: string | null = null
+	for (const script of scripts) {
+		const kind = isRelatedTestScript(script)
+			? 'related'
+			: /^(?:test|--dir )/.test(script)
+				? null
+				: 'static'
+		if (parallel && kind !== null && kind === previous) {
+			batches.at(-1)!.push(script)
+		} else {
+			batches.push([script])
+		}
+		previous = kind
+	}
+	return batches
+}
+
+function hookMachineRunsParallel() {
+	return (
+		validateConcurrency({
+			availableParallelism: availableParallelism(),
+			totalMemoryBytes: totalmem(),
+		}).suite !== 1
+	)
+}
+
 export async function runGitHookChecks(input: {
 	hook: GitHookName
 	stdin?: string | null
@@ -563,7 +605,9 @@ export async function runGitHookChecks(input: {
 		script: string,
 		cwd?: string,
 		paths?: ReadonlyArray<string>,
+		output?: HookScriptOutput,
 	) => number | Promise<number>
+	parallel?: boolean
 	log?: (message: string) => void
 	provenance?: ProvenanceStore
 	now?: () => number
@@ -683,7 +727,7 @@ export async function runGitHookChecks(input: {
 		}
 	}
 
-	for (const script of scripts) {
+	const runOne = async (script: string, output: HookScriptOutput) => {
 		const started = now()
 		const label = hookCommandLabel(script)
 		log(`hook: starting ${label}`)
@@ -716,6 +760,7 @@ export async function runGitHookChecks(input: {
 					script,
 					undefined,
 					isRelatedTestScript(script) ? (relatedPaths ?? []) : undefined,
+					output,
 				)
 			}
 		} finally {
@@ -736,7 +781,7 @@ export async function runGitHookChecks(input: {
 				log(
 					`pre-push: not recording ${script} provenance (untracked files present; stash create cannot fingerprint them)`,
 				)
-				continue
+				return 0
 			}
 			const testedTreeAfter = treeShaForWorktree(git)
 			if (
@@ -747,7 +792,7 @@ export async function runGitHookChecks(input: {
 				log(
 					`pre-push: not recording ${script} provenance (worktree changed during the run or could not be fingerprinted)`,
 				)
-				continue
+				return 0
 			}
 			for (const sha of pushShas) {
 				const commitTree = treeShaForCommit(git, sha)
@@ -762,6 +807,30 @@ export async function runGitHookChecks(input: {
 					source: 'pre-push',
 				})
 			}
+		}
+		return 0
+	}
+
+	const parallel = input.parallel ?? hookMachineRunsParallel()
+	for (const batch of hookScriptBatches(
+		scripts,
+		input.hook === 'pre-push' && parallel,
+	)) {
+		const output = batch.length > 1 ? 'grouped' : 'inherit'
+		// Let the whole batch finish so one push reports every failure in it.
+		const statuses = await Promise.all(
+			batch.map((script) =>
+				// A check that throws must not end the hook while others still run.
+				runOne(script, output).catch((error: unknown) => {
+					log(`hook: ${hookCommandLabel(script)} threw: ${String(error)}`)
+					return 1
+				}),
+			),
+		)
+		const failed = batch.filter((_, index) => statuses[index] !== 0)
+		if (failed.length > 0) {
+			log(`hook: failed ${failed.map(hookCommandLabel).join(', ')}`)
+			return statuses.find((status) => status !== 0)!
 		}
 	}
 	return 0
@@ -1234,7 +1303,8 @@ export async function runVitestWithWorkerCrashRetry(input: {
 function runVitestRelatedOnce(
 	project: string,
 	paths: ReadonlyArray<string>,
-	cwd?: string,
+	cwd: string | undefined,
+	output: HookScriptOutput,
 ): Promise<{ code: number; workerCrashWithoutFailures: boolean }> {
 	return new Promise((resolve) => {
 		const child = spawn(
@@ -1256,13 +1326,16 @@ function runVitestRelatedOnce(
 			},
 		)
 		const scanners = [createVitestCrashScanner(), createVitestCrashScanner()]
+		const chunks: Array<Buffer> = []
 		const tee =
 			(target: NodeJS.WriteStream, scanner: (typeof scanners)[number]) =>
 			(chunk: Buffer) => {
-				target.write(chunk)
+				if (output === 'grouped') chunks.push(chunk)
+				else target.write(chunk)
 				scanner.write(chunk.toString('utf8'))
 			}
 		const result = (code: number) => {
+			process.stdout.write(Buffer.concat(chunks.splice(0)))
 			const states = scanners.map((scanner) => scanner.finish())
 			return {
 				code,
@@ -1287,34 +1360,41 @@ function defaultRunNpmScript(
 	script: string,
 	cwd?: string,
 	paths: ReadonlyArray<string> = [],
+	output: HookScriptOutput = 'inherit',
 ): Promise<number> {
 	if (script.startsWith('vitest related --project ')) {
 		const project = script.slice('vitest related --project '.length)
 		return runVitestWithWorkerCrashRetry({
 			label: script,
-			runOnce: () => runVitestRelatedOnce(project, paths, cwd),
+			runOnce: () => runVitestRelatedOnce(project, paths, cwd, output),
 		})
 	}
+	const stdio: StdioOptions =
+		output === 'grouped' ? ['ignore', 'pipe', 'pipe'] : 'inherit'
 	return new Promise((resolve) => {
+		const chunks: Array<Buffer> = []
 		const child = script.startsWith('node ')
 			? spawn(process.execPath, script.slice('node '.length).split(' '), {
-					stdio: 'inherit',
+					stdio,
 					env: gitHookScriptEnv(),
 					cwd,
 				})
 			: spawn(resolvePnpmCommand(), ['run', ...script.split(' ')], {
-					stdio: 'inherit',
+					stdio,
 					env: gitHookScriptEnv(),
 					cwd,
 					// Node refuses to spawn a `pnpm.cmd` shim without a shell on Windows; the
 					// args are fixed script names and workspace paths.
 					shell: process.platform === 'win32',
 				})
+		child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk))
+		child.stderr?.on('data', (chunk: Buffer) => chunks.push(chunk))
 		child.once('error', (error) => {
 			console.error(error.message)
 			resolve(1)
 		})
 		child.once('close', (code) => {
+			process.stdout.write(Buffer.concat(chunks))
 			resolve(code ?? 1)
 		})
 	})

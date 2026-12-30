@@ -1,5 +1,7 @@
+import { setTimeout } from 'node:timers/promises'
 import { expect, test } from 'vitest'
 import {
+	hookScriptBatches,
 	hookScripts,
 	nativeHookTestScripts,
 	planGitHookChecks,
@@ -91,4 +93,53 @@ test('pre-commit scans open pull request migration prefixes only for migration c
 			}),
 		),
 	).toContain('node tools/check-migrations.ts --skip-open-pull-requests')
+})
+
+test('a pre-push batch reports every failure and stops later batches', async () => {
+	const source = 'packages/worker/src/index.ts'
+	const ref = 'refs/heads/topic'
+	const finished: Array<string> = []
+	const logs: Array<string> = []
+	const status = await runGitHookChecks({
+		hook: 'pre-push',
+		parallel: true,
+		stdin: `${ref} ${'a'.repeat(40)} ${ref} ${'b'.repeat(40)}\n`,
+		git: ([command]) => ({
+			status: command === 'diff' ? 0 : 1,
+			stdout: command === 'diff' ? `${source}\0` : '',
+			stderr: '',
+		}),
+		provenance: { read: () => ({ version: 1, checks: {} }), write: () => {} },
+		log: (line) => logs.push(line),
+		runScript: async (script) => {
+			if (script === 'knip') throw new Error('disk full')
+			if (script === 'typecheck') await setTimeout(5)
+			finished.push(script)
+			return script === 'lint' ? 1 : 0
+		},
+	})
+	expect(status).toBe(1)
+	expect(finished).toContain('typecheck')
+	expect(finished.some((script) => script.startsWith('vitest'))).toBe(false)
+	expect(logs).toContain('hook: pnpm run knip threw: Error: disk full')
+	expect(logs).toContain('hook: failed pnpm run lint, pnpm run knip')
+})
+
+test('full suites never share a batch, and small machines run one script at a time', () => {
+	const scripts = [
+		'lint',
+		'typecheck',
+		'test:push',
+		'--dir packages/cli test',
+		'--dir packages/desktop test',
+	]
+	expect(hookScriptBatches(scripts, true)).toEqual([
+		['lint', 'typecheck'],
+		['test:push'],
+		['--dir packages/cli test'],
+		['--dir packages/desktop test'],
+	])
+	expect(hookScriptBatches(scripts, false)).toEqual(
+		scripts.map((script) => [script]),
+	)
 })
