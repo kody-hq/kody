@@ -57,6 +57,39 @@ const baseGithubApp = {
 	requiredHosts: ['api.github.com', 'github.com'],
 }
 
+test('requiring a selection needs a menu and cannot change policy for connected accounts', async () => {
+	const { upsert, connect } = createHarness()
+	const tokenOptions = { requireScopeSelection: true }
+	await expect(
+		upsert({ ...coreGithubApp, enabled: false, tokenOptions }),
+	).rejects.toThrow(/permission/)
+	await expect(
+		upsert({ ...baseGithubApp, allowedScopes: ['read write'], tokenOptions }),
+	).rejects.toThrow(/individual/)
+	await expect(
+		upsert({
+			...baseGithubApp,
+			flow: 'pkce',
+			clientSecret: null,
+			tokenOptions,
+		}),
+	).rejects.toThrow(/confidential/)
+	const app = await upsert({ ...baseGithubApp, tokenOptions })
+	connect('owner', app.slug)
+	await expect(
+		upsert({ ...coreGithubApp, tokenOptions: null }),
+	).rejects.toThrow(/fresh consent/)
+	expect(
+		(await upsert({ ...coreGithubApp, label: 'Mail' })).tokenOptions,
+	).toEqual(tokenOptions)
+
+	const legacy = await upsert({ ...baseGithubApp, slug: 'legacy' })
+	connect('owner', legacy.slug)
+	await expect(
+		upsert({ ...coreGithubApp, slug: legacy.slug, tokenOptions }),
+	).rejects.toThrow(/fresh consent/)
+})
+
 test('exact scopes require PKCE and a dedicated registration with explicit permissions', async () => {
 	const { upsert, connect } = createHarness()
 	const exact = {
@@ -95,6 +128,9 @@ test('exact scopes require PKCE and a dedicated registration with explicit permi
 	)
 	await expect(
 		upsert({ ...coreGithubApp, tokenOptions: null }),
+	).rejects.toThrow(/fresh consent/)
+	await expect(
+		upsert({ ...coreGithubApp, tokenOptions: { requireScopeSelection: true } }),
 	).rejects.toThrow(/fresh consent/)
 })
 

@@ -154,20 +154,28 @@ access epoch match and the permission decision has not expired. It also checks
 the same credential ID and grant version or requires the name to remain unused
 for a new connection.
 
-Older browser tabs can use separate exchange and save requests only for
-published apps without exact scope checks or account routing. Both requests
-check workspace permission. Previews, exact scope checks and account routing
-require the combined callback. Reload the page and restart sign-in if prompted.
+Previews, required scope selection, exact grant checks and account routing
+require the combined callback. For other published apps, older browser tabs can
+exchange and save in separate requests. Both requests check workspace
+permission. Reload the page and restart sign-in if prompted.
 
 ### Token request options for built-ins
 
-Operators can configure a confidential client through
-`adminPlatformOauthAppSave` and inspect it with `adminPlatformOauthAppList`.
-Omitting `tokenOptions` preserves the existing settings. Pass `null` to remove
-them. A supplied object replaces all options. If a concurrent edit changes the
-registration during a save, reload its settings before retrying. The following
-settings are independent.
+Operators configure built-ins through `adminPlatformOauthAppSave` and inspect
+them with `adminPlatformOauthAppList`. Confidential clients support all the
+options below. Device clients support only `requireScopeSelection`. Public PKCE
+clients do not accept token options. Omitting `tokenOptions` preserves the
+existing settings. Pass `null` to remove them. A supplied object replaces all
+options. If a concurrent edit changes the registration during a save, reload its
+settings before retrying. The following settings are independent.
 
+- `requireScopeSelection: true` requires at least one permission from the menu
+  on connect and reconnect, including device authorization. Use this when
+  omitting `scope` could grant default access. List individual permission names.
+  Use a dedicated registration with no connections to turn this on or off. Kody
+  [checks the request](../../../packages/worker/src/integrations/service.ts)
+  even if the provider omits the grant report. For provider confirmation, use
+  `requireExactScopes`, which already requires a selection.
 - `requireExactScopes: true` requires PKCE, a nonempty list of individual
   allowed scope names and a registration with no existing connections when
   turning the check on or off or replacing the client ID or OAuth endpoints on
