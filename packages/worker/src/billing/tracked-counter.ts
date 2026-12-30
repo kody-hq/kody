@@ -366,8 +366,15 @@ export class TrackedUsageCounter {
 		let included = Math.max(0, allowanceNanos - row.covered)
 		let funds =
 			billable > included ? available(this.sql, month, checkpoints) : 0
-		let capSpace = Math.max(0, capRemaining(account, row.cost + cost - billable))
-		if (cached && ((billable > included && funds < billable - included) || capSpace < billable)) {
+		let capSpace = Math.max(
+			0,
+			capRemaining(account, row.cost + cost - billable),
+		)
+		if (
+			cached &&
+			((billable > included && funds < billable - included) ||
+				capSpace < billable)
+		) {
 			;({ checkpoints } = await this.loadFunding(month, true))
 			account = checkpoints[0]
 			if (!account) return
@@ -375,8 +382,7 @@ export class TrackedUsageCounter {
 			allowanceCents = allowanceFor(account, month)
 			allowanceNanos = allowanceCents * nanosPerCent
 			included = Math.max(0, allowanceNanos - row.covered)
-			funds =
-				billable > included ? available(this.sql, month, checkpoints) : 0
+			funds = billable > included ? available(this.sql, month, checkpoints) : 0
 			capSpace = Math.max(0, capRemaining(account, row.cost + cost - billable))
 		}
 		const covered = Math.min(billable, included + funds, capSpace)
