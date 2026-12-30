@@ -9,6 +9,8 @@ import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
  * run's request context.
  */
 import { DatabaseSync } from 'node:sqlite'
+import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type * as CloudflareWorkers from 'cloudflare:workers'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import {
@@ -1286,6 +1288,41 @@ test('an admin event reaches packages in any org a current admin turned it on in
 		pause: { reason: 'org_access' },
 	})
 })
+
+test.each([true, false])(
+	'a revoked admin cannot hide a sibling authorization outage (revoked first: %s)',
+	async (revokedFirst) => {
+		const t = await setup()
+		for (const person of ['owner', 'bea'] as const) {
+			await t.enable(person, 'subscription', eventTopic)
+			await setSiteAdmin(t.db, t.people[person].userId, true)
+		}
+		consoleWarn.mockImplementation(() => {})
+		const revoked = new McpCallerError('Access revoked', {
+			code: 'subscription_access_revoked',
+		})
+		const unavailable = new AuthorizationUnavailableError()
+		for (const preExecutionOnly of [true, false]) {
+			mocks.runBundledModuleWithRegistry
+				.mockClear()
+				.mockRejectedValueOnce(revokedFirst ? revoked : unavailable)
+				.mockRejectedValueOnce(revokedFirst ? unavailable : revoked)
+			await expect(
+				dispatchAdminPackageSubscriptionEvent({
+					env: t.env,
+					baseUrl: 'https://kody.example',
+					topic: eventTopic,
+					getParams: () => ({ thing: 1 }),
+					source: 'test',
+					buildIdempotencyKey: () => crypto.randomUUID(),
+					retryInvocationInfrastructureFailures: true,
+					retryOnlyPreExecutionInfrastructureFailures: preExecutionOnly,
+				}),
+			).rejects.toMatchObject({ cause: { code: 'authorization_unavailable' } })
+			expect(mocks.runBundledModuleWithRegistry).toHaveBeenCalledTimes(2)
+		}
+	},
+)
 
 test("member email runs only that member's rule; unmatched mail runs nothing", async () => {
 	const t = await setup()

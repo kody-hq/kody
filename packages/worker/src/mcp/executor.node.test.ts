@@ -1091,6 +1091,22 @@ test('createExecuteExecutor awaits a capped worker-day claim before load and ski
 		}),
 	).rejects.toBe(denial)
 	expect(deniedLoader.ids).toEqual([])
+	const order: Array<string> = []
+	await expect(
+		runExecutor({
+			env: createExecutorTestEnv(deniedLoader.loader, usage.bindings),
+			assertCanDispatch: async () => {
+				order.push('authorized')
+			},
+			claimWorkerDay: async () => {
+				order.push('claim')
+				throw denial
+			},
+		}),
+	).rejects.toBe(denial)
+	expect(order).toEqual(['authorized', 'claim'])
+	expect(deniedLoader.ids).toEqual([])
+	expect(usage.dataPoints).toHaveLength(1)
 })
 
 test('a Kody harness change reloads the isolate but bills unchanged user code once', async () => {

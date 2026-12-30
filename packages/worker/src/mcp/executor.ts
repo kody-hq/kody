@@ -1015,24 +1015,26 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 				...(attributedPackageId ? { packageId: attributedPackageId } : {}),
 				...usageConnectionFieldsFromRequest(input.gatewayProps.request),
 			}
-			let claimedDay: Promise<{ created: boolean } | undefined>
-			if (input.claimWorkerDay) {
-				claimedDay = Promise.resolve(
-					await input.claimWorkerDay(billingWorkerId, dayAttribution),
-				)
-			} else {
-				claimedDay = recordUniqueDynamicWorkerDay({
-					env: input.usageEnv,
-					userId: input.gatewayProps.userId,
-					workerId: billingWorkerId,
-					surface: input.surface ?? 'execute',
-					...dayAttribution,
-				})
-				await runExecuteBookkeeping(
-					claimedDay,
-					input.waitUntil,
-					'dynamic-worker-day-record-failed',
-				)
+			const claimDay = () =>
+				input.claimWorkerDay
+					? input.claimWorkerDay(billingWorkerId, dayAttribution)
+					: recordUniqueDynamicWorkerDay({
+							env: input.usageEnv,
+							userId: input.gatewayProps.userId,
+							workerId: billingWorkerId,
+							surface: input.surface ?? 'execute',
+							...dayAttribution,
+						})
+			let claimedDay: ReturnType<typeof claimDay> | undefined
+			if (!input.assertCanDispatch) {
+				claimedDay = claimDay()
+				if (input.claimWorkerDay) await claimedDay
+				else
+					await runExecuteBookkeeping(
+						claimedDay,
+						input.waitUntil,
+						'dynamic-worker-day-record-failed',
+					)
 			}
 			const codeChars = countDynamicWorkerModuleGraphChars(
 				workerOptions.modules,
@@ -1044,42 +1046,57 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 			const startedAtMs = Date.now()
 			let outcome: 'success' | 'error' = 'success'
 			try {
-				const usageUserId = input.gatewayProps.userId
-				// Only identity hashed into workerId can be cached in tail props.
-				const packageId = input.gatewayProps.storageContext?.packageId
-				const usageTail =
-					usageUserId && input.createUsageTail
-						? input.createUsageTail({
-								userId: usageUserId,
-								workerId,
-								sandbox: { packageId: packageId ?? null, ...cpuBudget },
-							})
-						: null
-				// LOADER.get keeps the first WorkerCode cached for an id, so an
-				// isolate loaded without a tail would never gain one under the
-				// same id. Tailed isolates get their own cache id; metering keeps
-				// `workerId`.
-				const loaderId = usageTail
-					? `${workerId}${dynamicWorkerUsageTailLoaderIdSuffix}`
-					: workerId
-				const entrypoint = input.loader
-					.get(loaderId, () =>
-						usageTail
-							? { ...workerOptions, tails: [usageTail] }
-							: workerOptions,
-					)
-					.getEntrypoint() as unknown as DynamicWorkerEntrypoint
+				const loadEntrypoint = () => {
+					const usageUserId = input.gatewayProps.userId
+					// Only identity hashed into workerId can be cached in tail props.
+					const packageId = input.gatewayProps.storageContext?.packageId
+					const usageTail =
+						usageUserId && input.createUsageTail
+							? input.createUsageTail({
+									userId: usageUserId,
+									workerId,
+									sandbox: { packageId: packageId ?? null, ...cpuBudget },
+								})
+							: null
+					// LOADER.get keeps the first WorkerCode cached for an id, so an
+					// isolate loaded without a tail would never gain one under the
+					// same id. Tailed isolates get their own cache id; metering keeps
+					// `workerId`.
+					const loaderId = usageTail
+						? `${workerId}${dynamicWorkerUsageTailLoaderIdSuffix}`
+						: workerId
+					return input.loader
+						.get(loaderId, () =>
+							usageTail
+								? { ...workerOptions, tails: [usageTail] }
+								: workerOptions,
+						)
+						.getEntrypoint() as unknown as DynamicWorkerEntrypoint
+				}
+				const prepared = input.assertCanDispatch ? null : loadEntrypoint()
 				let response: Awaited<ReturnType<DynamicWorkerEntrypoint['evaluate']>>
 				try {
 					response = await raceWithHostEvaluationDeadline(
 						async (signal) =>
 							await withDynamicWorkerEvaluationPermit(async () => {
 								throwIfEvaluationDeadlineAborted(signal)
-								// A restricted event can wait behind four other evaluations.
+								// A restricted handler can lose access while waiting for a
+								// slot. Check before loading the worker or billing its day.
 								if (input.assertCanDispatch) {
 									await input.assertCanDispatch()
 									throwIfEvaluationDeadlineAborted(signal)
+									const day = claimDay()
+									if (input.claimWorkerDay) {
+										await day
+										throwIfEvaluationDeadlineAborted(signal)
+										await input.assertCanDispatch()
+										throwIfEvaluationDeadlineAborted(signal)
+									}
+									// Uncapped attribution is joined in finally. Do not wait
+									// on a meter RPC between the role check and dispatch.
+									claimedDay = day
 								}
+								const entrypoint = prepared ?? loadEntrypoint()
 								// Capture grants into dispatchers: sandbox → host
 								// capability RPC loses AsyncLocalStorage (same gap
 								// as evaluation-budget restore). Without this,
@@ -1248,7 +1265,7 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 			} finally {
 				executionState.active = false
 				const durationMs = Date.now() - startedAtMs
-				if (input.gatewayProps.userId) {
+				if (claimedDay && input.gatewayProps.userId) {
 					await runExecuteBookkeeping(
 						claimedDay.then(async (claimed) => {
 							if (!claimed) return
@@ -1272,7 +1289,11 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 						'dynamic-worker-invoke-record-failed',
 					)
 				}
-				if (input.recordExecuteUsage !== false && input.gatewayProps.userId) {
+				if (
+					claimedDay &&
+					input.recordExecuteUsage !== false &&
+					input.gatewayProps.userId
+				) {
 					await recordUsage(
 						input.usageEnv,
 						{

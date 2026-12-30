@@ -1,3 +1,4 @@
+import { queuedSubscriptionResponse } from '#worker/test-support/queued-subscription.ts'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { checkD1OverloadAndAlert } from './d1-overload-alert.ts'
@@ -304,12 +305,7 @@ test('an empty log result with provider errors falls back to pressure monitoring
 
 test('two checks covering the same burst just after midnight use one daily card even without a cooldown', async () => {
 	const input = fixture()
-	dispatch.mockResolvedValue([
-		{
-			status: 200,
-			body: { result: { status: 'queued_for_execution_context' } },
-		},
-	])
+	dispatch.mockResolvedValue([queuedSubscriptionResponse()])
 	const dimensions = { datetime: '2026-12-30T00:00:01.0000Z' }
 	request.mockImplementation(async () =>
 		Response.json(

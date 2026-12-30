@@ -1,3 +1,5 @@
+import type { PackageInvocationStoredResponse } from './repo.ts'
+
 export const packageSubscriptionDispatchCapabilityName =
 	'packageSubscriptionDispatch'
 
@@ -94,14 +96,14 @@ export function subscriptionRanNoHandler(response: {
 	return body?.skipped?.reason === 'no_enablement_on'
 }
 
-/** An offline execution context can let a queued run expire without starting. */
-export function subscriptionQueued(response: { body: unknown }) {
-	const body = response.body as { result?: { status?: unknown } } | null
-	return body?.result?.status === 'queued_for_execution_context'
+/** Only the router knows whether a run was queued. The handler owns result. */
+export function subscriptionQueued(response: PackageInvocationStoredResponse) {
+	const attempts = response.executionContext?.attempts
+	return Array.isArray(attempts) && attempts.at(-1)?.outcome === 'queued'
 }
 
 export function subscriptionDeliveryAccepted(
-	response: { status: number; body: unknown } | null,
+	response: PackageInvocationStoredResponse | null,
 ) {
 	return (
 		response !== null &&

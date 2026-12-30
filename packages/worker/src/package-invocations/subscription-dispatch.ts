@@ -44,7 +44,10 @@ import {
 	subscriptionQueued,
 	type TrustedSyntheticSubscriptionDispatch,
 } from './subscription-envelope.ts'
-import { readPreExecutionPackageInvocationInfrastructureCode } from './infrastructure-codes.ts'
+import {
+	readPreExecutionPackageInvocationInfrastructureCode,
+	readRetryablePackageInvocationInfrastructureCode,
+} from './infrastructure-codes.ts'
 import {
 	type InvocationReclaimDeferred,
 	latestInvocationReclaimDeferral,
@@ -703,7 +706,8 @@ export type SubscriptionInvocationInput = {
 	inboundFromAddress?: string | null
 	inboundFromAuthenticated?: boolean
 	runtimeInvokeDepth?: number
-	prioritizeRetryableFailures?: boolean
+	// true favors only safe pre-execution retries, as for package events.
+	prioritizeRetryableFailures?: boolean | 'all-infrastructure'
 	deferInProgressInvocations?: boolean
 	/** Resource change event chain depth the handler run carries on. */
 	resourceEventDepth?: number
@@ -935,7 +939,9 @@ export async function invokePackageSubscription(
 		if (
 			input.prioritizeRetryableFailures &&
 			!retryable &&
-			readPackageEventRetryCode(response, Boolean(input.crossOrgEvent))
+			(input.prioritizeRetryableFailures === 'all-infrastructure'
+				? readRetryablePackageInvocationInfrastructureCode(response)
+				: readPackageEventRetryCode(response, Boolean(input.crossOrgEvent)))
 		) {
 			retryable = response
 		}

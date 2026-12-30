@@ -1,3 +1,4 @@
+import { queuedSubscriptionResponse } from '#worker/test-support/queued-subscription.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import {
 	buildD1ReplicaReadAlertEvent,
@@ -314,10 +315,7 @@ test('a handler error or no subscriber does not start the cooldown', async () =>
 		status: 202,
 		body: { skipped: { reason: 'no_enablement_on' } },
 	}
-	const queued = {
-		status: 200,
-		body: { ok: true, result: { status: 'queued_for_execution_context' } },
-	}
+	const queued = queuedSubscriptionResponse()
 	for (const responses of [
 		[new Response(null, { status: 500 }), null],
 		[],

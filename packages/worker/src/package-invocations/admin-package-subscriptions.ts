@@ -393,6 +393,12 @@ export async function dispatchAdminPackageSubscriptionEvent(input: {
 						actorTokenId: input.actorTokenId,
 						request: { kind: 'platform-event', sourceId: input.source },
 						deferInProgressInvocations: input.deferInProgressInvocations,
+						// A revoked enabler must not mask a sibling that needs redelivery.
+						prioritizeRetryableFailures:
+							input.retryInvocationInfrastructureFailures &&
+							(input.retryOnlyPreExecutionInfrastructureFailures
+								? true
+								: 'all-infrastructure'),
 						// An admin can lose the role during manifest or payload loading.
 						// Trusted owners use their normal subscription audience instead.
 						...(enablerIds

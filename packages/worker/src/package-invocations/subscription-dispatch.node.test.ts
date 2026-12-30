@@ -1,8 +1,10 @@
+import { queuedSubscriptionResponse } from '#worker/test-support/queued-subscription.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import * as permissions from '#worker/identity/permissions-db.ts'
 import { trustedSyntheticSubscriptionDispatch } from './subscription-envelope.ts'
 
 const mocks = vi.hoisted(() => ({
@@ -163,11 +165,24 @@ test('a delivery-time role check rules out offline queuing while trusted owners 
 		topic: 'ops.alert',
 		idempotencyKey: 'admin-event',
 	}
-	mocks.plan.mockReturnValueOnce({
+	const plan = {
 		runs: [enablement],
 		skipped: [],
 		access: new Map([[enablement.id, {}]]),
-	})
+	}
+	using admin = vi
+		.spyOn(permissions, 'isActiveSiteAdmin')
+		.mockResolvedValue(true)
+	mocks.plan.mockReturnValueOnce(plan)
+	await invokePackageSubscription({ ...input, requireSiteAdmin: true })
+	expect(admin).toHaveBeenCalledOnce()
+	expect(mocks.invokeSavedPackageModule).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			assertCanDispatch: expect.any(Function),
+			disallowOfflineQueue: true,
+		}),
+	)
+	mocks.plan.mockReturnValueOnce(plan)
 	await invokePackageSubscription({ ...input, canDeliverTo: async () => true })
 	expect(mocks.invokeSavedPackageModule).toHaveBeenLastCalledWith(
 		expect.objectContaining({ disallowOfflineQueue: true }),
@@ -180,11 +195,8 @@ test('a delivery-time role check rules out offline queuing while trusted owners 
 
 test('a queued enabler cannot hide another delivery or the first failure', async () => {
 	const later = { ...enablement, id: 'enablement-2' }
-	const success = { status: 200, body: { ok: true } }
-	const queued = {
-		status: 200,
-		body: { ok: true, result: { status: 'queued_for_execution_context' } },
-	}
+	const queued = queuedSubscriptionResponse()
+	const success = { status: 200, body: queued.body }
 	const failed = { status: 503, body: { ok: false } }
 	for (const [first, second, expected] of [
 		[success, queued, success],
@@ -205,6 +217,44 @@ test('a queued enabler cannot hide another delivery or the first failure', async
 				savedPackage,
 				topic: 'ops.alert',
 				idempotencyKey: 'ops-delivery',
+			}),
+		).resolves.toEqual(expected)
+	}
+})
+
+test('retry selection respects each source policy and keeps deferrals first', async () => {
+	const later = { ...enablement, id: 'enablement-2' }
+	const revoked = {
+		status: 403,
+		body: { error: { code: 'subscription_access_revoked' } },
+	}
+	const failed = { status: 500, body: { error: { code: 'invocation_failed' } } }
+	const deferred = {
+		status: 409,
+		body: {
+			error: { code: 'invocation_in_progress', details: { reclaimAtMs: 1234 } },
+		},
+	}
+	for (const [preference, first, second, expected] of [
+		[false, revoked, failed, revoked],
+		[true, revoked, failed, revoked],
+		['all-infrastructure', revoked, failed, failed],
+		['all-infrastructure', failed, deferred, deferred],
+	] as const) {
+		mocks.plan.mockReturnValueOnce({ runs: [enablement, later], skipped: [] })
+		mocks.invokeSavedPackageModule
+			.mockResolvedValueOnce(first)
+			.mockResolvedValueOnce(second)
+		await expect(
+			invokePackageSubscription({
+				env: {} as Env,
+				request: { kind: 'platform-event', sourceId: 'ops' },
+				baseUrl: 'https://example.com',
+				savedPackage,
+				topic: 'ops.alert',
+				idempotencyKey: 'ops-retry',
+				deferInProgressInvocations: true,
+				prioritizeRetryableFailures: preference,
 			}),
 		).resolves.toEqual(expected)
 	}

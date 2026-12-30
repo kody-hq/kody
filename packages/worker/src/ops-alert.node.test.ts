@@ -1,3 +1,4 @@
+import { queuedSubscriptionResponse } from '#worker/test-support/queued-subscription.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import {
 	buildOpsAlertEvent,
@@ -122,15 +123,13 @@ test('a declared handler without a live enablement never starts the cooldown by 
 		status: 202,
 		body: { ok: true, skipped: { reason: 'no_enablement_on' } },
 	}
-	const queued = {
-		status: 200,
-		body: { ok: true, result: { status: 'queued_for_execution_context' } },
-	}
+	const queued = queuedSubscriptionResponse()
 	dispatch
 		.mockResolvedValueOnce([skipped, null, queued])
 		.mockResolvedValueOnce([
 			skipped,
-			{ status: 200, body: { ok: true } },
+			// A successful handler may return the same object as a queued run.
+			{ status: 200, body: queued.body },
 			queued,
 		])
 	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
