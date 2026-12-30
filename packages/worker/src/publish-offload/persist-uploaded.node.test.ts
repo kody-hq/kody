@@ -57,6 +57,7 @@ vi.mock('./flag.ts', () => ({
 	buildProvidersEnabled: async () => state.providersEnabled,
 }))
 vi.mock('./store.ts', () => ({
+	assertProviderRelease: async () => {},
 	getPublishBuild: async () => ({
 		id: 'pb_1',
 		source_id: 'src_1',
@@ -460,6 +461,8 @@ test('requires a sealed asset release on the selected build and keeps generated 
 	)
 	state.sealedAssets = true
 	await check()
+	state.origin = 'provider'
+	await check()
 	expect(Object.keys(files)).toEqual(['package.json'])
 	files['dist/index.html'] = 'stale'
 	await expect(check()).rejects.toMatchObject({
@@ -497,6 +500,11 @@ test.each([
 test.each([
 	[{ origin: 'cli' }, true, 'not from a build context or provider'],
 	[{ providersEnabled: false }, true, 'not enabled for this publisher and org'],
+	[
+		{ origin: 'provider', providersEnabled: false },
+		true,
+		'not enabled for this publisher and org',
+	],
 	[{ status: 'rejected' }, false, 'unexpected status "rejected"'],
 	[{ digest: null }, false, 'no recorded digest'],
 ] as const)(

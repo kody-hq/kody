@@ -736,25 +736,16 @@ export async function publishFromExternalRef(input: {
 			packageId: source.entity_id,
 		})
 		if (!app) throw new McpCallerError('Asset package not found.')
+		// verifyUploadedAssets checks the flag on provider and context tickets
+		// during clone. A changed digest can also come from the publisher's CLI.
 		if (
 			app.isInternetVisible &&
-			assetsDigest !== source.assets_manifest_digest
-		) {
-			const actor = input.publisherRequest?.actor
-			const { buildProvidersEnabled } =
-				await import('#worker/publish-offload/flag.ts')
-			if (
-				!actor ||
-				!(await buildProvidersEnabled(
-					input.env.APP_DB,
-					actor.userId,
-					source.user_id,
-				))
+			assetsDigest !== source.assets_manifest_digest &&
+			!input.publisherRequest?.actor
+		)
+			throw new McpCallerError(
+				'Public asset uploads require an authenticated publisher.',
 			)
-				throw new McpCallerError(
-					'Public asset uploads require build-providers.',
-				)
-		}
 	}
 	await assertProfileCanPublishImports({
 		env: input.env,

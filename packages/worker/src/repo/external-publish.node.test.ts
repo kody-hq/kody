@@ -1,4 +1,5 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { validatePackageAppAssetsDirectory } from '#worker/package-runtime/package-app-assets-directory.ts'
@@ -443,9 +444,14 @@ const assetAppManifest = {
 	},
 }
 
-test.each(['local build', 'tracked assets'] as const)(
+test.each(['local build', 'public local build', 'tracked assets'] as const)(
 	'a push missing assets keeps the release live until publishing with %s',
 	async (assetSource) => {
+		using flag = vi.spyOn(
+			await import('#worker/publish-offload/flag.ts'),
+			'buildProvidersEnabled',
+		)
+		flag.mockResolvedValue(false)
 		setupPublish()
 		using sqlite = new DatabaseSync(':memory:')
 		sqlite.exec(entitySourcesTableSql)
@@ -528,7 +534,7 @@ test.each(['local build', 'tracked assets'] as const)(
 		checkAppAssets(publishedFiles)
 		if (!tracked) {
 			mockModule.getSavedPackageById.mockResolvedValueOnce({
-				isInternetVisible: false,
+				isInternetVisible: assetSource === 'public local build',
 			})
 		}
 		mockModule.refreshSavedPackageProjection.mockImplementationOnce(
@@ -552,6 +558,7 @@ test.each(['local build', 'tracked assets'] as const)(
 			publish({
 				env,
 				files: publishedFiles,
+				publisherRequest: sessionRequestContext('user-1'),
 				...(tracked
 					? { reconciledPush: true }
 					: { assetsDigest: 'assets-new' }),
@@ -596,7 +603,7 @@ test('reconciled pushes still publish apps with tracked assets', async () => {
 })
 
 test.each([false, true])(
-	'public assets require rollout permission even on a resumed publish (pending=%s)',
+	'changed public assets require a publisher even on a resumed publish (pending=%s)',
 	async (pending) => {
 		mockModule.claimEntitySourcePublishAttempt.mockClear()
 		setupPublish(pending ? { pending_assets_digest: 'next' } : {})
@@ -626,7 +633,7 @@ test.each([false, true])(
 				env,
 				...(pending ? { newCommit: 'commit-old' } : { assetsDigest: 'next' }),
 			}),
-		).rejects.toThrow(/Public asset uploads require build-providers/)
+		).rejects.toThrow(/Public asset uploads require an authenticated publisher/)
 		expect(mockModule.claimEntitySourcePublishAttempt).not.toHaveBeenCalled()
 	},
 )

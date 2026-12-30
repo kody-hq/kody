@@ -103,8 +103,8 @@ test.each(['cli', 'context', 'provider'] as const)(
 				body,
 				headers: { 'Content-Length': String(body.length) },
 			})
+		policy.enabled = false
 		if (origin !== 'cli') {
-			policy.enabled = false
 			await expect(
 				assetUpload(env, row, request(''), 'prepare'),
 			).rejects.toThrow(/cannot upload/)
