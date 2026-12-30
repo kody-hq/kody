@@ -1,7 +1,6 @@
 vi.unmock('#worker/audit-log.ts')
 
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -112,11 +111,9 @@ function createHarness() {
 	)
 	const db = createD1FromSqlite(sqlite)
 	const auditSqlite = new DatabaseSync(':memory:')
-	auditSqlite.exec(
-		readFileSync(
-			new URL('../../audit-migrations/0001-audit-events.sql', import.meta.url),
-			'utf8',
-		),
+	applyAllMigrations(
+		auditSqlite,
+		new URL('../../audit-migrations/', import.meta.url),
 	)
 	const envFor = (appDb: D1Database) =>
 		({

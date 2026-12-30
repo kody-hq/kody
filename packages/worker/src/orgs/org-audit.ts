@@ -4,6 +4,7 @@ import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { auditDatabaseFromEnv } from '#worker/audit-log.ts'
+import { forgetLogSubject } from '#worker/log-lake/subject-links.ts'
 import {
 	commitOrgAuditOutbox,
 	enqueueOrgAuditOutbox,
@@ -171,6 +172,8 @@ export async function redactOrgAuditActorIdsForDeletedUser(input: {
 		userId: input.userId,
 	})
 	await redactOrgAuditEventsActorIds(db, input.userId)
+	// Log lake rows cannot be edited. Without this link they name no one.
+	await forgetLogSubject(db, input.userId)
 }
 
 export type { OrgAuditCause, OrgAuditWriter } from './org-audit-outbox.ts'

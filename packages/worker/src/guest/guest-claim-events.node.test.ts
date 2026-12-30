@@ -97,8 +97,14 @@ async function setup() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const db = createD1FromSqlite(sqlite)
+	const auditSqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(
+		auditSqlite,
+		new URL('../../audit-migrations/', import.meta.url),
+	)
 	env.current = {
 		APP_DB: db,
+		AUDIT_DB: createD1FromSqlite(auditSqlite),
 		APP_BASE_URL: baseUrl,
 		COOKIE_SECRET: testCookieSecret,
 		SECRET_STORE_KEY: 'guest-test-secret-store-key-32-characters-ok',

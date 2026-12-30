@@ -846,6 +846,20 @@ primitives:
     adrs:
       - docs/contributing/decisions/0002-data-placement.md
 
+  - id: log-lake
+    group: storage
+    name: Log lake
+    summary:
+      Basin stream and tables for high-volume logs, naming people and orgs only
+      by removable random ids. Off until LOG_LAKE_AUDIT_MODE is set.
+    code:
+      - packages/worker/src/log-lake/
+      - tools/log-lake/
+    docs:
+      - docs/contributing/architecture/data-storage/contracts.md
+    adrs:
+      - docs/contributing/decisions/0114-log-lake.md
+
   - id: email-reporting
     group: storage
     name: Email reporting stream

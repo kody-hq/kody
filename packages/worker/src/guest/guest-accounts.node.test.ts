@@ -383,7 +383,15 @@ test('the purge deletes guests only after the seven-day hold, through account de
 	const { pruneExpiredGuestAccounts } = await import('./guest-account-purge.ts')
 	const { db } = createDb()
 	const guest = await createGuest(db)
-	const env = { APP_DB: db } as unknown as Env
+	const auditSqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(
+		auditSqlite,
+		new URL('../../audit-migrations/', import.meta.url),
+	)
+	const env = {
+		APP_DB: db,
+		AUDIT_DB: createD1FromSqlite(auditSqlite),
+	} as unknown as Env
 	const duringHold = await pruneExpiredGuestAccounts({
 		env,
 		now: new Date(start.getTime() + guestFullAccessMs + guestHoldMs - 1000),

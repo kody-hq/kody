@@ -1,7 +1,7 @@
 vi.unmock('#worker/audit-log.ts')
 
+import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -77,6 +77,7 @@ const { createGuestAccount, guestFullAccessMs, guestHoldMs } =
 const { deleteUserAccount } = await import('#app/account-deletion.ts')
 const { PersonHardDeleteWouldOrphanTeamOrgError } =
 	await import('./soft-delete.ts')
+const { logIdForSubject } = await import('#worker/log-lake/subject-links.ts')
 const { cleanupMemberlessTeamOrgs } = await import('./memberless-team-orgs.ts')
 
 const now = new Date('2026-11-20T12:00:00.000Z')
@@ -92,14 +93,10 @@ function createHarness() {
 	)
 	const db = createD1FromSqlite(sqlite)
 	const auditSqlite = new DatabaseSync(':memory:')
-	for (const file of ['0001-audit-events.sql', '0002-org-audit-events.sql']) {
-		auditSqlite.exec(
-			readFileSync(
-				new URL(`../../audit-migrations/${file}`, import.meta.url),
-				'utf8',
-			),
-		)
-	}
+	applyAllMigrations(
+		auditSqlite,
+		new URL('../../audit-migrations/', import.meta.url),
+	)
 	const kvStore = new Map<string, string>()
 	const env = {
 		...createSuccessfulDeletionEnv(db),
@@ -245,6 +242,15 @@ function createHarness() {
 				userId,
 			)
 		},
+		logLinks() {
+			return (
+				auditSqlite
+					.prepare(
+						`SELECT subject_id FROM log_subject_links WHERE log_id IS NOT NULL`,
+					)
+					.all() as Array<{ subject_id: string }>
+			).map((row) => row.subject_id)
+		},
 		auditReasons(action: string) {
 			return (
 				auditSqlite
@@ -341,6 +347,19 @@ const paths: Array<{
 ]
 
 for (const path of paths) {
+	test(`${path.name}: the person's log lake link goes with them`, async () => {
+		resetIsolateState()
+		const h = createHarness()
+		const person = await path.seed(h)
+		await logIdForSubject(h.env.AUDIT_DB!, person.stableUserId)
+		await logIdForSubject(h.env.AUDIT_DB!, 'someone-else')
+
+		await path.run(h, person)
+
+		expect(h.personExists(person.stableUserId)).toBe(false)
+		expect(h.logLinks()).toEqual(['someone-else'])
+	})
+
 	test(`${path.name}: a sole-member team org and its packages are purged with the person`, async () => {
 		const h = createHarness()
 		const person = await path.seed(h)

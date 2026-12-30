@@ -1,5 +1,6 @@
 // soft-delete-read-filter: opt-out
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { forgetLogSubject } from '#worker/log-lake/subject-links.ts'
 import {
 	buildUserScopedDeleteOrUpdateSql,
 	buildUserScopedTargetMatch,
@@ -19,6 +20,7 @@ import {
 import {
 	logOrgAuditEvent,
 	optionalOrgAuditWriter,
+	auditDatabaseFromEnvOrThrow,
 	redactOrgAuditActorIdsForDeletedUser,
 } from './org-audit.ts'
 import {
@@ -361,6 +363,11 @@ export async function hardDeleteLivePersonWithOrgs(input: {
 		personUserId: input.personUserId as OwnerId,
 		personalOrgId: input.personalOrgId,
 	})
+	// Before the account row goes, so a failure leaves the purge to be retried.
+	await forgetLogSubject(
+		auditDatabaseFromEnvOrThrow(input.env),
+		input.personUserId,
+	)
 	const result = await deleteUserAccount({
 		env: input.env,
 		dbUserId: input.dbUserId,

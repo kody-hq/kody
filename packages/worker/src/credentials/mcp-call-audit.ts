@@ -12,7 +12,7 @@ import { waitUntil } from 'cloudflare:workers'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { auditDatabaseFromEnv } from '#worker/audit-log.ts'
-import { logOrgAuditEvent } from '#worker/orgs/org-audit.ts'
+import { logAutomaticOrgAuditEvent } from '#worker/log-lake/org-audit.ts'
 import type { PackageStamp } from './package-stamp.ts'
 import { reportOrgAuditWriteFailure } from './report-org-audit-write-failure.ts'
 
@@ -155,7 +155,7 @@ export function scheduleMcpCallAudit(input: {
 		waitUntil(
 			(async () => {
 				if (!db) throw new Error('AUDIT_DB binding is not configured.')
-				await logOrgAuditEvent({
+				await logAutomaticOrgAuditEvent(input.env, {
 					db,
 					...event,
 					actorUserId: request?.actor?.userId ?? null,

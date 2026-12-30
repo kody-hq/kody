@@ -5,6 +5,7 @@ import {
 	string,
 	type InferOutput,
 } from 'remix/data-schema'
+import type { LogLakeStream } from '#worker/log-lake/send.ts'
 
 const d1DatabaseSchema = createSchema<unknown, D1Database>((value, context) => {
 	if (value) {
@@ -35,6 +36,14 @@ const optionalAnalyticsEngineDatasetSchema = createSchema<
 >((value, _context) => {
 	if (value === undefined) return { value: undefined }
 	return { value: value as AnalyticsEngineDataset }
+})
+
+const optionalLogLakeStreamSchema = createSchema<
+	unknown,
+	LogLakeStream | undefined
+>((value, _context) => {
+	if (value === undefined) return { value: undefined }
+	return { value: value as LogLakeStream }
 })
 
 const optionalAiSchema = createSchema<unknown, Ai | undefined>(
@@ -322,6 +331,11 @@ export const EnvSchema = object({
 	// validation because that would take the worker down.
 	APP_DEPLOY_INFO: optionalNonEmptyStringSchema,
 	EMAIL: optionalSendEmailSchema,
+	// Log lake stream (decision 0114). Unbound until its resources exist.
+	LOG_LAKE_STREAM: optionalLogLakeStreamSchema,
+	// Where automatic org audit rows go: unset or "off" is AUDIT_DB only,
+	// "mirror" is both, "primary" is the lake with AUDIT_DB as the fallback.
+	LOG_LAKE_AUDIT_MODE: optionalNonEmptyStringSchema,
 	EMAIL_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	USAGE_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	FLAG_EXPOSURES: optionalAnalyticsEngineDatasetSchema,

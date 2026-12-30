@@ -1,10 +1,8 @@
 import { waitUntil } from 'cloudflare:workers'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { auditDatabaseFromEnv } from '#worker/audit-log.ts'
-import {
-	logOrgAuditEvent,
-	orgAuditEventResults,
-} from '#worker/orgs/org-audit.ts'
+import { logAutomaticOrgAuditEvent } from '#worker/log-lake/org-audit.ts'
+import { orgAuditEventResults } from '#worker/orgs/org-audit.ts'
 import type { SecretScope } from '#worker/secrets/types.ts'
 import type { CredentialFillSite } from './fill-placement.ts'
 import type { PackageStamp } from './package-stamp.ts'
@@ -104,7 +102,7 @@ export function recordLegacyFill(input: {
 		action: legacyFillAuditAction,
 		result: input.result === 'skipped' ? ('denied' as const) : input.result,
 	}
-	const work = logOrgAuditEvent({
+	const work = logAutomaticOrgAuditEvent(input.env, {
 		...event,
 		db,
 		resourceId: input.packageStamp?.packageId ?? null,
@@ -164,7 +162,7 @@ export function recordMintedToken(input: {
 				: 'credential.token_response',
 		result: 'success' as const,
 	}
-	const work = logOrgAuditEvent({
+	const work = logAutomaticOrgAuditEvent(input.env, {
 		...event,
 		db,
 		resourceId: input.packageId ?? null,
