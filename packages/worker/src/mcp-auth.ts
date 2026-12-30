@@ -50,6 +50,7 @@ import {
 } from './mcp/sse-response-guard.ts'
 import { mcpOauthScopes } from '#worker/mcp-oauth-scopes.ts'
 import { mcpOAuthResourceUri } from '#worker/oauth-provider-options.ts'
+import { mcpConnectionStampMayWrite } from '#worker/identity/activation-stamps.ts'
 import { recordFirstMcpConnection } from '#worker/identity/first-mcp-connection.ts'
 import { recordInboundMcpConnectionLastUsed } from '#worker/inbound-mcp-connection-last-used.ts'
 import { filePresenceClientForMcpName } from '#universal/file-presence-client.ts'
@@ -754,17 +755,24 @@ export async function handleMcpRequest({
 		})(),
 	})
 	// Connection bookkeeping reads and writes the primary, so it never sends
-	// a read-only call on a replica back to the primary.
-	ctx.waitUntil(
-		recordFirstMcpConnection({
-			env,
-			stableUserId: brandPersonKeyedOwner(mcpUser.userId),
-			email: mcpUser.email,
-			clientName: classification.clientName || null,
-		}).catch((error) => {
-			console.warn('mcp-first-connected-kit-sync-failed', error)
-		}),
-	)
+	// a read-only call on a replica back to the primary. The user row read
+	// above usually shows that today's stamp is already there.
+	if (
+		mcpConnectionStampMayWrite(authContext.context.connectionStamps, {
+			clientName: classification.clientName,
+		})
+	) {
+		ctx.waitUntil(
+			recordFirstMcpConnection({
+				env,
+				stableUserId: brandPersonKeyedOwner(mcpUser.userId),
+				email: mcpUser.email,
+				clientName: classification.clientName || null,
+			}).catch((error) => {
+				console.warn('mcp-first-connected-kit-sync-failed', error)
+			}),
+		)
+	}
 	const inboundClientId = tokenSummary.grant.clientId?.trim()
 	if (inboundClientId) {
 		ctx.waitUntil(

@@ -5,7 +5,10 @@
  */
 
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
+import {
+	isoTimestampDayKey,
+	utcSqliteTimestamp,
+} from '@kody-internal/shared/date-keys.ts'
 import type { OnboardingFunnelStage } from '#universal/onboarding-funnel-point.ts'
 import type { OnboardingFunnelEnv } from './onboarding-funnel-event.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -13,6 +16,48 @@ import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 
 function nowIso(at?: string) {
 	return at ?? new Date().toISOString()
+}
+
+/** The `users` columns that decide whether an MCP connection stamp writes. */
+export type McpConnectionStamps = {
+	firstMcpConnectedAt: string | null
+	mcpClientName: string | null
+	lastActiveAt: string | null
+}
+
+function storedMcpClientName(clientName: string | null | undefined) {
+	return clientName?.trim().slice(0, 200) || null
+}
+
+/** UTC day of a stored timestamp, or null when it is missing or malformed. */
+function storedUtcDay(timestamp: string | null) {
+	if (!timestamp) return null
+	if (!/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?Z?$/.test(timestamp)) {
+		return null
+	}
+	const day = isoTimestampDayKey(timestamp)
+	return Number.isNaN(Date.parse(day)) ? null : day
+}
+
+/**
+ * Whether the UPDATE in {@link stampFirstMcpConnected} may match a user row
+ * that was just read. Keep it in step with that WHERE clause. False means the
+ * stamp would write nothing; an unreadable last-active value answers true and
+ * leaves the decision to the SQL.
+ */
+export function mcpConnectionStampMayWrite(
+	stamps: McpConnectionStamps,
+	input: { clientName?: string | null; at?: string },
+): boolean {
+	if (stamps.firstMcpConnectedAt === null) return true
+	if (stamps.mcpClientName === null && storedMcpClientName(input.clientName)) {
+		return true
+	}
+	const lastActiveDay = storedUtcDay(stamps.lastActiveAt)
+	return (
+		lastActiveDay === null ||
+		lastActiveDay < isoTimestampDayKey(nowIso(input.at))
+	)
 }
 
 /**
@@ -31,10 +76,7 @@ export async function stampFirstMcpConnected(
 ): Promise<boolean> {
 	try {
 		const at = nowIso(input.at)
-		const clientName =
-			typeof input.clientName === 'string' && input.clientName.trim()
-				? input.clientName.trim().slice(0, 200)
-				: null
+		const clientName = storedMcpClientName(input.clientName)
 		const results = await runOnD1Primary(() =>
 			db.batch([
 				db
