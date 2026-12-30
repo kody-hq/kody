@@ -294,7 +294,9 @@ export async function computePackageCapabilitySet(input: {
 					sourceId: input.sourceId,
 				}))
 
+	const appMappings = new Map<string, Array<UsableCredential>>()
 	await appendPackageCapabilityEntries({
+		appMappings,
 		env: input.env,
 		ownerUserId: input.ownerUserId,
 		packageId: input.packageId,
@@ -363,6 +365,7 @@ export async function computePackageCapabilitySet(input: {
 		// root -> dependency kodyId.
 		const via = [input.packageKodyId, dependency.kodyId]
 		await appendPackageCapabilityEntries({
+			appMappings,
 			env: input.env,
 			ownerUserId: input.ownerUserId,
 			packageId,
@@ -897,6 +900,7 @@ async function appendPackageCapabilityEntries(input: {
 	wholePackageStorage?: boolean
 	loadSecrets?: typeof listSecrets
 	app?: { publisher?: PersonId | null }
+	appMappings: Map<string, Array<UsableCredential>>
 	loadMappings?: typeof loadAllCredentialMappingsForPackage
 }): Promise<void> {
 	const [loaded, storageAccess] = await Promise.all([
@@ -1033,15 +1037,17 @@ async function appendPackageCapabilityEntries(input: {
 	// A mapping the publisher cannot use can fall through to automatic selection.
 	const publisherCredentials =
 		publisher && binding
-			? await listUsableCredentials({
-					env: input.env,
-					request: deriveRequestContext({
-						user: { userId: publisher },
-						orgBinding: binding,
-						source: { kind: 'package-app' },
+			? liveUsableCredentials(
+					await listUsableCredentials({
+						env: input.env,
+						request: deriveRequestContext({
+							user: { userId: publisher },
+							orgBinding: binding,
+							source: { kind: 'package-app' },
+						}),
+						packageId: input.packageId,
 					}),
-					packageId: input.packageId,
-				})
+				)
 			: null
 	const mappedIdsByNeed = new Map<string, Array<string>>()
 	for (const row of mappings) {
@@ -1089,6 +1095,18 @@ async function appendPackageCapabilityEntries(input: {
 			...mapped,
 			...(resolution.autoPick ? [resolution.autoPick] : resolution.candidates),
 		]
+		// Dependencies read the app entry's mappings. Reuse only an explicit
+		// decision for the same declared need, leaving unrelated access intact.
+		const mappingKey = JSON.stringify([
+			need.key,
+			need.provider,
+			need.kind,
+			need.supplier,
+			forVisitors,
+		])
+		if (!input.app && savedNeed) {
+			reach = input.appMappings.get(mappingKey) ?? reach
+		}
 		if (publisherCredentials && savedNeed) {
 			const mine = mappings.find(
 				(row) =>
@@ -1111,6 +1129,7 @@ async function appendPackageCapabilityEntries(input: {
 			).mapping
 			if (stored && stored.status !== 'unusable') {
 				reach = stored.status === 'ready' ? stored.credentials : []
+				input.appMappings.set(mappingKey, reach)
 			}
 		}
 		if (reach.length === 0) {

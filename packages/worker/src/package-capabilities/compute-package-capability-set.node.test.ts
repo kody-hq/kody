@@ -36,6 +36,7 @@ async function setup(input: {
 	kody?: Record<string, unknown>
 	files?: Record<string, string> | null
 	closure?: Array<CredentialNeed>
+	withDependency?: boolean
 }) {
 	const t = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
@@ -96,6 +97,16 @@ async function setup(input: {
 	const compute = (actorPersonId?: typeof t.people.bea.personId) =>
 		computePackageCapabilitySet({
 			actorPersonId,
+			bundledDependencies: input.withDependency
+				? [
+						{
+							sourceId: 'dep-source',
+							packageId: 'dep-package',
+							kodyId: 'dep',
+							publishedCommit,
+						},
+					]
+				: undefined,
 			env: t.env,
 			ownerUserId: t.acmeId,
 			packageId: t.savedPackage.id,
@@ -645,6 +656,7 @@ test('a package without an app keeps read and write even when it only uses readO
 
 test('only an explicit app mapping keeps new provider candidates out of the approval fingerprint', async () => {
 	const t = await setup({
+		withDependency: true,
 		kody: {
 			app: { entry: 'app/router.ts' },
 			credentials: { mail: { description: 'Send mail' } },
@@ -669,6 +681,23 @@ test('only an explicit app mapping keeps new provider candidates out of the appr
 	expect(
 		(await t.compute(t.people.bea.personId)).capabilitySet.fingerprint,
 	).toBe(before.capabilitySet.fingerprint)
+	await t.db
+		.prepare(
+			"UPDATE secret_entries SET expires_at='2020-01-01T00:00:00.000Z' WHERE id=?",
+		)
+		.bind(first)
+		.run()
+	const expired = await t.compute(t.people.bea.personId)
+	expect(expired.capabilitySet.entries).toContainEqual(
+		expect.objectContaining({ credentialId: second }),
+	)
+	expect(expired.capabilitySet.entries).not.toContainEqual(
+		expect.objectContaining({ credentialId: first }),
+	)
+	await t.db
+		.prepare('UPDATE secret_entries SET expires_at=NULL WHERE id=?')
+		.bind(first)
+		.run()
 	await t.db
 		.prepare("DELETE FROM credential_mappings WHERE id='mail-pick'")
 		.run()
