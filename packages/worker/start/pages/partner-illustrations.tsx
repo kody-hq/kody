@@ -61,10 +61,8 @@ export function AirMailStamp() {
 			aria-hidden="true"
 			viewBox="0 0 140 100"
 			css={{
-				position: 'absolute',
-				right: '4%',
-				top: -18,
-				width: 'min(31%,140px)',
+				width: 'min(32%, 128px)',
+				marginTop: 'calc(-1 * var(--spacing-2xl))',
 				pointerEvents: 'none',
 			}}
 			fill="none"

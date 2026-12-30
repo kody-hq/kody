@@ -353,8 +353,17 @@ function Application({ siteKey }: { siteKey: string | null }) {
 				</div>
 			) : (
 				<>
-					<AirMailStamp />
-					<h2>Apply now</h2>
+					<div
+						css={{
+							display: 'flex',
+							alignItems: 'flex-end',
+							justifyContent: 'space-between',
+							gap: 'var(--spacing-sm)',
+						}}
+					>
+						<h2>Apply now</h2>
+						<AirMailStamp />
+					</div>
 					<p css={{ marginTop: 'var(--spacing-sm)' }}>
 						Apply on your own, with a small team or as an agency.
 					</p>
