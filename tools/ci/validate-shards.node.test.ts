@@ -298,23 +298,54 @@ test('Validate and Desktop binaries fit together on GitHub Free for a native PR'
 
 test.each([
 	['pull_request', true, {}, []],
-	['pull_request', false, { native: 'false' }, linux],
-	['pull_request', false, {}, full],
-	['pull_request', false, { native: 'true' }, full],
+	['pull_request', false, { native: 'false' }, ['static', 'checks']],
+	[
+		'pull_request',
+		false,
+		{},
+		['static', 'checks', 'host_commands_macos', 'cli_windows'],
+	],
+	[
+		'pull_request',
+		false,
+		{ native: 'true' },
+		['static', 'checks', 'host_commands_macos', 'cli_windows'],
+	],
 	['pull_request', false, { builder_tree: 'a'.repeat(40) }, ['static']],
 	['schedule', false, {}, full],
 	['push', false, { skip: 'true' }, []],
-	['push', false, { skip: 'false' }, [...linux, 'cli_windows']],
+	['push', false, { skip: 'false', native: 'false' }, ['static', 'checks']],
+	[
+		'merge_group',
+		false,
+		{ skip: 'false', native: 'false' },
+		['static', 'checks'],
+	],
+	['push', false, { skip: 'false' }, ['static', 'checks', 'cli_windows']],
+	[
+		'merge_group',
+		false,
+		{ skip: 'false' },
+		['static', 'checks', 'host_commands_macos', 'cli_windows'],
+	],
+	['workflow_dispatch', false, {}, ['static', 'checks', 'cli_windows']],
 ] as const)(
 	'selects runners for %s with draft=%s and outputs %j',
 	(event, draft, outputs, expected) => {
 		const github = {
 			event_name: event,
-			ref: event === 'pull_request' ? 'refs/pull/1/merge' : 'refs/heads/main',
+			ref:
+				event === 'pull_request'
+					? 'refs/pull/1/merge'
+					: event === 'merge_group'
+						? 'refs/heads/gh-readonly-queue/main/pr-1'
+						: 'refs/heads/main',
 			event: { pull_request: { draft } },
 		}
 		const lookup = evaluate(jobs.tested_tree!.if!, { github })
-		expect(lookup).toBe(!draft && event !== 'schedule')
+		expect(lookup).toBe(
+			!draft && event !== 'schedule' && event !== 'workflow_dispatch',
+		)
 		const inputs = { nightly: event === 'schedule' }
 		const needs = {
 			tested_tree: { result: lookup ? 'success' : 'skipped', outputs },
@@ -329,6 +360,32 @@ test.each([
 		expect(requested.sort()).toEqual(expected.toSorted())
 	},
 )
+
+test('only Nightly Validate selects the entire suite, including a manual nightly dispatch', () => {
+	const nightly = workflow('nightly-validate')
+	expect(nightly.on.schedule).toEqual([{ cron: '23 9 * * *' }])
+	expect(nightly.jobs.suite).toMatchObject({ with: { nightly: true } })
+	const checks = jobs.checks!
+	expect(checks.outputs?.targeted_tree).toContain('steps.targeted.outputs.tree')
+	const targeted = checks.steps.find((step) => step.id === 'targeted')!
+	expect(targeted.run).toBe('node tools/ci/test-changes.ts')
+	for (const enabled of [true, false]) {
+		const context = {
+			inputs: { nightly: enabled },
+			github: { event_name: 'workflow_dispatch' },
+			needs: { tested_tree: { result: 'skipped', outputs: {} } },
+		}
+		for (const id of ['node', 'workers', 'e2e', 'ui_verify', 'cli'])
+			expect(evaluate(jobs[id]!.if!, context)).toBe(enabled)
+		expect(evaluate(targeted.if!, context)).toBe(!enabled)
+		expect(
+			evaluate(
+				checks.steps.find((step) => step.id === 'registry')!.if!,
+				context,
+			),
+		).toBe(enabled)
+	}
+})
 
 test('builder verification uses main policy and is opt-in for same-repo PRs only', () => {
 	const job = jobs.tested_tree!

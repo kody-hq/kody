@@ -11,7 +11,7 @@ import { isExecutedDirectly } from '../node-runtime.ts'
  * checks for a matching PR stamp first, then falls back to a passing
  * `merge_group` stamp (for merges that passed through the queue before it is
  * disabled). Any miss or lookup error returns `skip=false` so main runs the
- * full Validate suite.
+ * targeted checks.
  */
 
 export const stampContext = 'kody/tested-tree'
@@ -369,9 +369,9 @@ async function lookupPr() {
 		)
 		return
 	}
-	console.log(`Running full Validate: ${result.reason}`)
+	console.log(`Running targeted checks: ${result.reason}`)
 	writeOutputs({ skip: 'false' })
-	writeSummary(`### 🌳 Running full Validate\n\n${result.reason}`)
+	writeSummary(`### 🌳 Running targeted checks\n\n${result.reason}`)
 }
 
 async function lookupMain() {
@@ -434,9 +434,9 @@ async function lookupMain() {
 		)
 		return
 	}
-	console.log(`Running full Validate: ${result.reason}`)
+	console.log(`Running targeted checks: ${result.reason}`)
 	writeOutputs({ skip: 'false' })
-	writeSummary(`### 🌳 Running full Validate\n\n${result.reason}`)
+	writeSummary(`### 🌳 Running targeted checks\n\n${result.reason}`)
 }
 
 async function stamp(queue: boolean) {

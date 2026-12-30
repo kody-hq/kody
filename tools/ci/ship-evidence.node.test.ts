@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { expect, test } from 'vitest'
 import { checkPlan, checkReport } from './ship-check.ts'
+import { checkedUnitTests, startCheck } from './ship-unit-results.ts'
 import {
 	checkedBuilderTree,
 	hasShipEvidence,
@@ -171,6 +172,37 @@ test('local scope covers only the staged tree and both sides of a move', () => {
 	expect(() => checkPlan(scope(), [])).toThrow(/standard/)
 })
 
+test('pre-push can reuse only checked unit files on the same clean tree and base', () => {
+	using dir = mkdtempDisposableSync(join(tmpdir(), 'ship-unit-'))
+	const { git, put, base } = repo(dir.path)
+	git('update-ref', 'refs/remotes/origin/main', base)
+	const file = 'packages/worker/client/notes.node.test.ts'
+	put(file, '// test')
+	git('add', '.')
+	const plan = checkPlan(stagedScope(dir.path, base), ['e2e/notes.spec.ts'])
+	const read = (env: NodeJS.ProcessEnv = {}) => [
+		...checkedUnitTests(dir.path, plan.tree, env),
+	]
+	const finish = startCheck(dir.path)
+	expect(read()).toEqual([])
+	finish(plan)
+	expect(read()).toEqual([])
+	git('commit', '-qm', 'notes')
+	expect(read()).toEqual([file])
+	expect(read({ GITHUB_ACTIONS: 'true' })).toEqual([])
+	expect(read({ VALIDATE_NO_CACHE: 'true' })).toEqual([])
+	expect(checkedUnitTests(dir.path, base, {}).size).toBe(0)
+	put(file, 'unstaged edit')
+	expect(read()).toEqual([])
+	put(file, '// test')
+	git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+	expect(read()).toEqual([])
+	git('update-ref', 'refs/remotes/origin/main', base)
+	expect(read()).toEqual([file])
+	startCheck(dir.path)
+	expect(read()).toEqual([])
+})
+
 test('the local plan selects changed tests once and requires coverage for UI changes', () => {
 	const changedFiles = ['packages/worker/client/notes.ts']
 	const scope = { base, tree, changedFiles, docsOnly: false, eligible: true }
@@ -191,6 +223,25 @@ test('the local plan selects changed tests once and requires coverage for UI cha
 	expect(() => checkPlan(scope, ['--passWithNoTests'])).toThrow(/test files/)
 	expect(() => checkReport([node, browser], [node])).toThrow(/partial/)
 	expect(() => checkReport([node], [node])).not.toThrow()
+})
+
+test.each([
+	'packages/worker/client/notes.ts',
+	'packages/worker/start/components/tabs.node.test.tsx',
+])('typechecks Start consumers and tests for %s', (path) => {
+	const scope = {
+		base,
+		tree,
+		changedFiles: [path],
+		docsOnly: false,
+		eligible: true,
+	}
+	const { commands } = checkPlan(scope, [])
+	for (const target of [
+		'worker:typecheck-start',
+		'worker:typecheck-start-tests',
+	])
+		expect(commands).toContainEqual(['exec', 'nx', 'run', target])
 })
 
 test('a signed PR tip can cover only the checked tree and the event base', () => {
@@ -263,7 +314,7 @@ test('a signed PR tip can cover only the checked tree and the event base', () =>
 		expect(checkedBuilderTree(cwd, { ...input, ...override })).toBeUndefined()
 
 	// Run the standalone verifier as Actions does. Missing tools or an
-	// untrusted signer must leave GITHUB_OUTPUT empty and allow full CI.
+	// untrusted signer must leave GITHUB_OUTPUT empty and use targeted CI checks.
 	const script = join(cwd, 'lookup.mts')
 	writeFileSync(script, git('show', 'HEAD^1:tools/ci/ship-evidence.ts'))
 	const output = join(cwd, 'output')

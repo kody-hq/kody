@@ -8,18 +8,23 @@ started cold. Keep the approval rules in
 
 ## Check a change before commit
 
-This option is off until a maintainer adds an approved signing key. It covers
-ordinary Markdown under `docs/guides` and `docs/contributing`, client UI, Start
-components and browser specs. Use standard validation for high risk, sensitive
-paths, other files, mixed changes, deletions, moves or mode changes. Treat the
-path check as a limit on eligibility. Always judge the behavior too.
+Local checks work without a signing key. Reusing the result on GitHub requires a
+maintainer to enroll the builder. This path covers ordinary Markdown under
+`docs/guides` and `docs/contributing`, client UI, Start components and browser
+specs. Use standard validation for high risk, sensitive paths, other files,
+mixed changes, deletions, moves or mode changes. Treat the path check as a limit
+on eligibility. Always judge the behavior too.
 
-Fetch main, stage only the intended files, and inspect the whole change. Run the
-plan from a clean feature branch. Include earlier commits in the review.
+Fetch main before staging. If the ancestry check below fails, incorporate the
+fetched main into your feature branch and resolve conflicts first. Keep any
+uncommitted work safe. Stage only the intended files and review the entire
+range, including earlier commits. Then run the plan.
 
 ```sh
 git fetch origin main
 base=$(git rev-parse origin/main)
+git merge-base --is-ancestor "$base" HEAD
+# Stage the intended files after the ancestry check passes.
 pnpm --silent run ship:check --base "$base" --plan
 ```
 
@@ -47,11 +52,11 @@ result and any independent review. Exercise the change and a failure case. Code
 requires a passing preview and clean or resolved review. Low-risk docs can omit
 both. If the change or base moves, replan and check the affected work. Use
 Ship's evidence block and add the exact `Ship-Inputs` line printed after success
-in the same final paragraph. Keep private details out of commit messages. Sign
-the tip with your enrolled Git SSH signing key. Verify the committed tree with
-`git rev-parse 'HEAD^{tree}'` against the checked tree after hooks. Stop at
-Ship's push step. Use only the approved PR branch and the normal PR review
-process here. Never push directly to main.
+in the same final paragraph. Keep private details out of commit messages. For
+GitHub reuse, sign the tip with your enrolled Git SSH signing key. Verify the
+committed tree with `git rev-parse 'HEAD^{tree}'` against the checked tree after
+hooks. Stop at Ship's push step. Use only the approved PR branch and the normal
+PR review process here. Never push directly to main.
 
 ### Enable or stop local validation reuse
 
@@ -60,27 +65,34 @@ Set the repository Actions variable `SHIP_BUILDER_KEYS` to one approved public
 Private keys stay on the builder. The signature identifies who vouched for the
 checks. GitHub relies on that person to choose and run adequate coverage. It
 still builds the exact Worker archive, checks release compatibility against the
-base and enforces Validate. Standard Git hooks and nightly coverage remain.
+base and enforces Validate. The push hook reuses matching unit files and checks
+any other affected tests.
 
 Only same-repository PRs targeting main can use this path. Missing or invalid
-evidence, a different merge tree or base, and forks get standard validation.
+evidence, a different merge tree or base, and forks get targeted GitHub checks.
 Remove a key to revoke it for new runs. Clear the variable to disable reuse of
 local evidence. Either change invalidates existing tree stamps. Set
 `VALIDATE_NO_CACHE=true` for a fresh run without any cache reuse.
 
 ## While the change is under review
 
-For standard validation, run `pnpm run validate` while editing. Keep local-only
-work local. Once a push is authorized, start review and GitHub checks together
-as soon as the change settles. Keep related edits in one reviewable PR when
-practical. Never hold a requested ship to fill a batch.
+For other changes, run focused tests for the behavior and its callers before
+commit. Include affected typechecks, browser specs and any migration, native or
+release checks the change needs. Keep local-only work local. On push, the
+[hook](./setup/checks.md) selects related tests. The full suite runs once a day
+in Nightly Validate. Once a push is authorized, start review and GitHub checks
+together as soon as the change settles. Keep related edits in one reviewable PR
+when practical. Never hold a requested ship to fill a batch.
 
 For speculative work, check `pnpm run ship:status capacity --at "$queued_at"`.
 Use the original queue time. When 16 jobs are active, defer background starts
 for up to ten minutes. Continue requested ships, recovery and main. Investigate
 a Mac job waiting over a minute. A failing test needs a fix.
 
-### Share a finished check
+### Prepare a full shard when needed
+
+Use this only for an explicit full diagnostic or a scheduled suite. Ordinary
+pushes do not need prebuilt shards.
 
 Use a trusted checkout with the Node version in [the pin](../../.nvmrc). Commit
 the change, fetch main, and inspect the proposed merge without changing the
@@ -166,9 +178,9 @@ a different agent merged, refresh the combination.
 Use the same reservation when `VALIDATE_NO_CACHE=true`. A fresh PR run still
 publishes a tested-tree stamp and release archive. If either is missing, rerun
 PR validation before merging. Require `Ready to ship` and an unexpired
-`reservedUntil`. When `mainValidation` is `fresh`, follow the full Validate run
-on main. With `reuse-if-matched`, main still runs the full suite on a miss.
-Investigate `checkMain` after 60 seconds using the
+`reservedUntil`. When `mainValidation` is `fresh`, follow the fresh Validate run
+on main. With `reuse-if-matched`, a miss runs targeted checks. Investigate
+`checkMain` after 60 seconds using the
 [main watchdog](../../tools/ci/main-validate-watchdog.ts). Avoid duplicate
 dispatches.
 

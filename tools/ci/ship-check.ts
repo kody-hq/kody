@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
 import { resolvePnpmCommand } from '../node-runtime.ts'
+import { startCheck } from './ship-unit-results.ts'
 import {
 	stagedScope,
 	scopeLine,
@@ -30,9 +31,12 @@ export function checkPlan(scope: Scope, extra: Array<string>) {
 	if (changedFiles.some((file) => file.startsWith('docs/')))
 		commands.push(['run', 'docs:check'])
 	const targets = new Set<string>()
-	for (const path of changedFiles) {
-		if (path.startsWith('packages/worker/start/'))
+	for (const path of code) {
+		// Start imports client modules. Component tests have a separate tsconfig.
+		if (path.startsWith('packages/worker/')) {
 			targets.add('worker:typecheck-start')
+			targets.add('worker:typecheck-start-tests')
+		}
 		if (path.startsWith('packages/worker/client/'))
 			targets.add('worker:typecheck-client-test')
 		if (path.startsWith('e2e/')) targets.add('tools:typecheck')
@@ -148,6 +152,7 @@ if (import.meta.main) {
 		},
 	})
 	const cwd = process.cwd()
+	const finishCheck = values.plan ? undefined : startCheck(cwd)
 	const scope = stagedScope(cwd, values.base ?? '')
 	if (values.plan && !scope.eligible) {
 		console.log(JSON.stringify({ ...scope, validation: 'standard' }, null, 2))
@@ -180,6 +185,7 @@ if (import.meta.main) {
 		runChecks(plan)
 		if (stagedScope(cwd, plan.base).tree !== plan.tree)
 			throw new Error('The staged tree changed during validation.')
+		finishCheck?.(plan)
 		console.log(
 			JSON.stringify(
 				{

@@ -9,13 +9,14 @@ description: >
 
 Before committing, use
 [local Ship checks](../../../docs/contributing/fast-deploys.md#check-a-change-before-commit)
-for an eligible change on an enrolled builder. Follow Ship through checks,
-preview and review. Push only the authorized PR branch. Keep the usual
-[validation](../../../docs/contributing/fast-deploys.md) for other changes. Keep
-local-only work local. On an authorized PR, use one request ID across restarts.
-In the examples, set `pr`, `risk` and `id` to the PR number, its risk and the
-request ID. Before shipping, inspect with `applySafeAutomations` set to false. A
-ready result never grants permission to merge.
+for an eligible change. Follow Ship through checks, preview and review.
+Otherwise run [targeted checks](../../../docs/contributing/setup/checks.md) for
+the change and its callers. Push only the authorized PR branch. Let Nightly
+Validate run the full matrix. Keep local-only work local. On an authorized PR,
+use one request ID across restarts. In the examples, set `pr`, `risk` and `id`
+to the PR number, its risk and the request ID. Before shipping, inspect with
+`applySafeAutomations` set to false. A ready result never grants permission to
+merge.
 
 ```bash
 git fetch origin main
@@ -39,9 +40,9 @@ reservation even on error with
 `pnpm run ship:status release --id "$id" --reserved-until "$reserved_until"`.
 With `VALIDATE_NO_CACHE=true`, use the same reservation. Require `Ready to ship`
 and an unexpired `reservedUntil`. When `mainValidation` is `fresh`, follow the
-full Validate run on main after the merge. A missing PR stamp or archive still
-requires a successful PR run. Turn `applySafeAutomations` on only for a tick
-authorized to merge.
+targeted Validate run on main after the merge. A missing PR stamp or archive
+still requires a successful PR run. Turn `applySafeAutomations` on only for a
+tick authorized to merge.
 
 ```bash
 pnpm dlx @kodycodes/cli execute --org kody-ops \
