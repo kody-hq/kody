@@ -74,7 +74,7 @@ const inputSchema = z
 			.nullable()
 			.optional()
 			.describe(
-				'Confidential built-ins only. Configure exact scope checks, JSON credentials, renewal, revocation or apiRoute. Routing requires PKCE, no fixed API base, extra hosts or device endpoint, and hosts in the token issuer domain. A wildcard like *.api.example.com allows one label for API calls only. Omit to retain, null to clear.',
+				'Confidential apps can configure required scope selection, exact grant checks, JSON credentials, renewal, revocation or apiRoute. Device apps support only requireScopeSelection. Routing requires PKCE, no fixed API base, extra hosts or device endpoint, and hosts in the token issuer domain. A wildcard like *.api.example.com allows one label for API calls only. Omit to retain, null to clear.',
 			),
 		scopeSeparator: z.string().min(1).nullable().optional(),
 		extraAuthorizeParams: z.record(z.string(), z.string()).optional(),

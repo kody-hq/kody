@@ -18,6 +18,9 @@ developer account or pasting a client ID or secret.
    Reconnecting replaces the tokens Kody saved for that connection.
 2. Review the access requested. Choose only the permissions you need. Some
    providers bundle read and write access even for a task that only reads data.
+   If Kody asks you to choose a permission, open **Change scopes**. Clearing
+   every box can let a provider apply its default permissions. To stop before
+   requesting access, leave the page.
 3. Continue to the provider and check the signed-in account. Decline access
    there to cancel. If you approve, Kody starts saving the built-in connection
    automatically when you return. Wait for confirmation before closing the tab.

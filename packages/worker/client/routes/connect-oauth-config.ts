@@ -107,6 +107,8 @@ export function toStoredIntegrationConfig(
 					platformAppSlug: integration.appSlug,
 					platformLabel: integration.appLabel?.trim() || null,
 					platformAllowedScopes: integration.platformAllowedScopes ?? [],
+					platformRequiresScopeSelection:
+						integration.platformRequiresScopeSelection,
 					platformLogoPath: integration.platformLogoPath ?? null,
 					platformDescription: integration.platformDescription ?? null,
 				}
@@ -265,6 +267,14 @@ export function connectOauthDisplayName(config: ConnectOauthConfig) {
 	)
 }
 
+export function connectOauthScopeError(config: ConnectOauthConfig) {
+	return config.platformAppSlug &&
+		config.platformRequiresScopeSelection &&
+		uniqueOauthScopes(config.scopes).length === 0
+		? 'Choose at least one permission under “Change scopes” to continue.'
+		: null
+}
+
 export function mergeConnectOauthConfig(input: {
 	queryConfig: ConnectOauthQueryConfig
 	storedIntegration: StoredIntegrationConfig | null
@@ -377,6 +387,10 @@ export function mergeConnectOauthConfig(input: {
 			? input.storedIntegration?.platformDescription?.trim() || null
 			: null,
 		platformAllowedScopes: platformAllowedScopes ?? [],
+		platformRequiresScopeSelection: Boolean(
+			platformAppSlug &&
+			input.storedIntegration?.platformRequiresScopeSelection,
+		),
 		provider,
 		providerKey,
 		authorizeHost,
@@ -550,6 +564,9 @@ export function parseSessionConnectOauthConfig(
 						typeof value === 'string' && Boolean(value.trim()),
 				)
 			: [],
+		platformRequiresScopeSelection: Boolean(
+			platformAppSlug && record.platformRequiresScopeSelection === true,
+		),
 	}
 }
 

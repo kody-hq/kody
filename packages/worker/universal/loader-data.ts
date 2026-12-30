@@ -2294,6 +2294,8 @@ export type AccountIntegrationListItem = {
 	platform?: boolean
 	/** Scope menu for platform apps: the superset an operator verified. */
 	platformAllowedScopes?: Array<string>
+	/** The built-in requires a nonempty selection, including on reconnect. */
+	platformRequiresScopeSelection?: boolean
 	/** Relative serving path of the operator-uploaded provider logo. */
 	platformLogoPath?: string | null
 	/** Explicit user-uploaded OAuth app logo (beats catalog and favicon). */

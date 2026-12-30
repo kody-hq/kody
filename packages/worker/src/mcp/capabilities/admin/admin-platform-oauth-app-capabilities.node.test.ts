@@ -64,6 +64,37 @@ const saveInput = {
 	requiredHosts: ['api.github.com'],
 }
 
+test('a device-only app accepts only the selection policy and needs no client secret', async () => {
+	const { ctx } = createHarness()
+	const save = adminPlatformOauthAppSaveCapability.handler
+	const app = {
+		...saveInput,
+		flow: 'device' as const,
+		clientSecret: null,
+		authorizeUrl: '',
+		deviceAuthorizationUrl: 'https://accounts.example.com/device',
+		tokenOptions: { requireScopeSelection: true },
+	}
+	const saved = await save(app, ctx)
+	expect(saved.app).toMatchObject({
+		flow: 'device',
+		tokenOptions: app.tokenOptions,
+	})
+	for (const other of [
+		{ requireExactScopes: true },
+		{ jsonBody: false },
+		{ refresh: { path: '/renew' } },
+		{ apiRoute: { field: 'region', hosts: ['us.example.com'], path: '/api' } },
+	]) {
+		await expect(
+			save({ ...app, tokenOptions: { ...app.tokenOptions, ...other } }, ctx),
+		).rejects.toThrow(/confidential/)
+	}
+	expect(
+		(await save({ ...app, tokenOptions: undefined }, ctx)).app.tokenOptions,
+	).toEqual(app.tokenOptions)
+})
+
 test('admin preview shows the workspace and deadline, records them and clears on the next save', async () => {
 	const { sqlite, auditSqlite, ctx } = createHarness()
 	sqlite.exec(
@@ -316,6 +347,7 @@ test('enabling a confidential app without a client secret is an McpCallerError w
 test('admin-only token options survive partial updates and a rename and clear explicitly', async () => {
 	const { ctx } = createHarness()
 	const tokenOptions = {
+		requireScopeSelection: true,
 		requireExactScopes: true,
 		jsonBody: true,
 		refresh: { path: '/oauth/refresh', omitGrantType: true },

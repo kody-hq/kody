@@ -78,6 +78,7 @@ export type ConnectOauthConfig = {
 	 * connections, where the requested list is the whole editable set.
 	 */
 	platformAllowedScopes: Array<string>
+	platformRequiresScopeSelection?: boolean
 }
 export type StoredIntegrationAuthorization = NonNullable<
 	NonNullable<AccountIntegrationListItem['authorization']>

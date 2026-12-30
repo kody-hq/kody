@@ -394,13 +394,7 @@ export function AuthForm({
 					{props.submitBusyLabel}
 				</span>
 			</Button>
-			{props.isSignup ? (
-				<p css={signupConsentCss}>
-					By creating an account you agree to the{' '}
-					<SiteLink href="/terms">Terms of Service</SiteLink> and acknowledge
-					the <SiteLink href="/privacy">Privacy Policy</SiteLink>.
-				</p>
-			) : null}
+			{props.isSignup ? <SignupConsent /> : null}
 			{!props.isSignup ? (
 				<Button
 					type="button"
@@ -416,6 +410,16 @@ export function AuthForm({
 				</Button>
 			) : null}
 		</form>
+	)
+}
+
+export function SignupConsent() {
+	return (
+		<p css={signupConsentCss}>
+			By creating an account you agree to the{' '}
+			<SiteLink href="/terms">Terms of Service</SiteLink> and acknowledge the{' '}
+			<SiteLink href="/privacy">Privacy Policy</SiteLink>.
+		</p>
 	)
 }
 
