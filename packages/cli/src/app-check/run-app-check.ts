@@ -183,6 +183,24 @@ export async function runAppCheck(input: {
 				onStatus: status,
 				onBuildErrorPage: () => assertAppBuilds(true),
 			}))
+			status('kody app check: running Lighthouse…')
+			const lighthouse = await runLighthouse({ tools, url: preview.url })
+			await assertAppBuilds()
+			await preview.collectServerErrors()
+			report = buildAppCheckReport({
+				package: { name: manifest.name, root: manifest.root },
+				url: preview.url,
+				target: input.target,
+				checkedAt: new Date().toISOString(),
+				outputDir,
+				screenshots,
+				axe,
+				lighthouse,
+				consoleEntries: [...consoleEntries],
+			})
+
+			// Mock interactions can write state or log server errors. Finish all
+			// pass/fail checks before exploring the page.
 			await observeVariants(
 				browser as unknown as Browser,
 				viewports,
@@ -200,25 +218,10 @@ export async function runAppCheck(input: {
 					),
 				)
 		}
-		status('kody app check: running Lighthouse…')
-		const lighthouse = await runLighthouse({ tools, url: preview.url })
-		await assertAppBuilds()
-		await preview.collectServerErrors()
 		await scanSources(manifest.root, tools.parser, advisory).catch(() =>
 			advisory.coverage.notRun.push('Source analysis'),
 		)
 		orderSuggestions(advisory)
-		report = buildAppCheckReport({
-			package: { name: manifest.name, root: manifest.root },
-			url: preview.url,
-			target: input.target,
-			checkedAt: new Date().toISOString(),
-			outputDir,
-			screenshots,
-			axe,
-			lighthouse,
-			consoleEntries,
-		})
 		Object.assign(report, advisory)
 	} finally {
 		await preview.close()

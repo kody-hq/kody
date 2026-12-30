@@ -43,6 +43,8 @@ test('retry keys and repeated reads require an actual repeated operation', () =>
  for(const order of orders)submit({idempotencyKey:crypto.randomUUID()})
  setInterval(()=>fetch('/heartbeat',{method:'POST'}),500)
  setInterval(()=>updateClock(),1000)
+ setInterval(fetch('/only-once'),1000)
+ retry(submit({idempotencyKey:crypto.randomUUID()}))
  setTimeout(()=>fetch('/status'),1000)
  const options={refetchInterval:false}
  `,

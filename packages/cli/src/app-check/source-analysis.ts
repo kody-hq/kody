@@ -123,11 +123,14 @@ export function analyzeSource(
 	}
 	function repeated(node: ts.Node) {
 		for (let parent = node.parent; parent; parent = parent.parent) {
-			if (
-				t.isCallExpression(parent) &&
-				/(?:^|\.)(retry|withRetry|pRetry)$/.test(parent.expression.getText())
-			)
-				return true
+			if (t.isFunctionLike(parent)) {
+				const call = parent.parent
+				return (
+					t.isCallExpression(call) &&
+					call.arguments[0] === parent &&
+					/(?:^|\.)(retry|withRetry|pRetry)$/.test(call.expression.getText())
+				)
+			}
 			if (
 				t.isIterationStatement(parent, false) &&
 				/\b(?:attempts?|retry|retries)\b/i.test(
@@ -196,6 +199,12 @@ export function analyzeSource(
 				timer === 'setInterval' ||
 				(timer === 'setTimeout' && recursive(node, callback))
 			)
+		)
+			return
+		if (
+			!t.isIdentifier(callback) &&
+			!t.isArrowFunction(callback) &&
+			!t.isFunctionExpression(callback)
 		)
 			return
 		if (!reads(callback)) return
