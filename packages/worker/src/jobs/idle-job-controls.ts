@@ -6,12 +6,16 @@ import {
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { isProductionRuntime } from '#app/deployment-env.ts'
 
+export function idleJobsEnabled(env: Env) {
+	return isProductionRuntime(env)
+}
+
 export async function listIdleJobs(
 	env: Env,
 	request: RequestContext,
 	visiblePackageIds?: Array<string>,
 ) {
-	if (!isProductionRuntime(env) || visiblePackageIds?.length === 0) return []
+	if (!idleJobsEnabled(env) || visiblePackageIds?.length === 0) return []
 	const filter = visiblePackageIds
 		? 'AND id IN (SELECT value FROM json_each(?))'
 		: ''
@@ -80,10 +84,11 @@ export function idleJobsAudit(
 	action: 'warned' | 'paused' | 'kept' | 'resumed',
 	jobs: number,
 	request?: RequestContext,
+	admin?: { userId: string; reason: string },
 ) {
 	const plan = planOrgAuditOutbox(
 		{
-			actorUserId: request?.actor?.userId ?? null,
+			actorUserId: admin?.userId ?? request?.actor?.userId ?? null,
 			actorUsername: null,
 			credentialKind: request?.credential.kind ?? null,
 			credentialId: null,
@@ -93,7 +98,7 @@ export function idleJobsAudit(
 			action: 'unused_jobs.' + action,
 			resourceType: 'package',
 			resourceId: packageId,
-			details: { jobs },
+			details: admin ? { jobs, reason: admin.reason } : { jobs },
 		},
 	)
 	return orgAuditOutboxInsertStatement(db, plan, { onlyIfChanged: true })

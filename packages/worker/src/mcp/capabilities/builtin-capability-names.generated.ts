@@ -112,6 +112,7 @@ export const builtinCapabilityNames: ReadonlySet<string> = new Set([
 	'adminPackageCredentialSupplierReport',
 	'adminPackageHistoryRepair',
 	'adminPackageJobAttributionRepair',
+	'adminPackageJobsPause',
 	'adminPackagePlacementFailures',
 	'adminPackageProvenance',
 	'adminPackageScopedSecretReport',

@@ -1,3 +1,7 @@
+import { readFileSync } from 'node:fs'
+import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
+import { adminPackageJobsPauseCapability } from '#mcp/capabilities/admin/admin-package-jobs-pause.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -12,8 +16,11 @@ const send = vi.hoisted(() => vi.fn())
 vi.mock('#worker/email/transactional-send-policy.ts', () => ({
 	sendGatedTransactionalEmail: send,
 }))
+const loadRecipients = vi.hoisted(() =>
+	vi.fn(async () => [{ email: 'owner@example.com' }]),
+)
 vi.mock('#worker/orgs/owner-emails.ts', () => ({
-	loadOrgOwnerRecipientEmails: async () => [{ email: 'owner@example.com' }],
+	loadOrgOwnerRecipientEmails: loadRecipients,
 }))
 
 const owner = {
@@ -199,4 +206,159 @@ test('a mixed package counts only runnable jobs and an upgrade clears its pause'
 			)
 			.get()?.jobs_paused_at,
 	).toBeNull()
+})
+vi.unmock('#worker/audit-log.ts')
+
+function pauseFixture() {
+	const { env, sqlite } = setup()
+	const userId = personIdFromStored('a'.repeat(64))
+	const email = 'admin@example.com'
+	sqlite
+		.prepare(`INSERT INTO users (username,email,password_hash,stable_user_id,created_at,updated_at)
+ VALUES ('admin',?,'hash',?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+		.run(email, userId)
+	sqlite.exec(`INSERT INTO handles (handle,org_id,created_at) VALUES ('workspace','workspace',CURRENT_TIMESTAMP);
+ UPDATE saved_packages SET name='@workspace/example',jobs_observed_at='2026-07-01';
+ INSERT INTO enablements (id,org_id,package_id,trigger_kind,trigger_name,instance_id,enabler_user_id,origin,enabled_at,updated_at)
+ VALUES ('schedule','workspace','pkg','cron','stale','missing','person','enabled','2026-07-01','2026-07-01');`)
+	const audit = new DatabaseSync(':memory:')
+	audit.exec(
+		readFileSync(
+			new URL('../../audit-migrations/0001-audit-events.sql', import.meta.url),
+			'utf8',
+		),
+	)
+	env.AUDIT_DB = createD1FromSqlite(audit)
+	const context = (roles = ['admin']) => ({
+		env,
+		callerContext: createMcpCallerContext({
+			source: { kind: 'mcp-oauth' },
+			baseUrl: 'https://example.com',
+			user: { userId, email, displayName: 'admin', roles },
+		}),
+	})
+	return { env, sqlite, audit, context, userId }
+}
+
+const pause = adminPackageJobsPauseCapability.handler
+const args = { packageId: 'pkg', reason: 'Unused automation', apply: true }
+
+test('admin pause requires one package and a reason and defaults to a read-only preview', async () => {
+	const { env, sqlite, context, audit } = pauseFixture()
+	await expect(pause({ ...args, reason: '   ' }, context())).rejects.toThrow(
+		/reason|input|character/i,
+	)
+	await expect(
+		pause({ ...args, packageName: '@workspace/example' }, context()),
+	).rejects.toThrow(/exactly one|input/i)
+	expect(
+		await pause(
+			{ packageName: '@workspace/example', reason: args.reason },
+			context(),
+		),
+	).toMatchObject({
+		packageId: 'pkg',
+		outcome: 'would_pause',
+		enabledTriggers: 2,
+	})
+	expect(await listIdleJobs(env, owner)).toEqual([])
+	expect(sqlite.prepare('SELECT * FROM org_audit_outbox').all()).toEqual([])
+	expect(audit.prepare('SELECT * FROM audit_events').all()).toEqual([])
+	await expect(pause(args, context(['user']))).rejects.toThrow(
+		'lacks required role',
+	)
+
+	expect(send).not.toHaveBeenCalled()
+})
+
+test('admin pause is silent, audited once per transition and reversible after output use and idle review', async () => {
+	const { env, sqlite, audit, context, userId } = pauseFixture()
+	expect(await pause(args, context())).toMatchObject({ outcome: 'paused' })
+	const [notice] = await listIdleJobs(env, owner)
+	expect(notice).toMatchObject({
+		canManage: true,
+		pausedAt: expect.any(String),
+		warnedAt: expect.any(String),
+	})
+	vi.setSystemTime('2026-08-20T00:00:00Z')
+	expect(await pause(args, context())).toMatchObject({
+		outcome: 'already_paused',
+	})
+	await reviewUnusedJobs(env)
+	await recordOutputUse(env, 'pkg')
+	expect(
+		sqlite.prepare('SELECT output_used_at FROM saved_packages').get()
+			?.output_used_at,
+	).toBeTruthy()
+	expect(await listIdleJobs(env, owner)).toEqual([notice])
+	expect(send).not.toHaveBeenCalled()
+	expect(
+		sqlite
+			.prepare(`SELECT json_extract(payload_json,'$.action') AS action,json_extract(payload_json,'$.actorUserId') AS actor,
+ json_extract(payload_json,'$.resourceId') AS resource,json_extract(json_extract(payload_json,'$.detailsJson'),'$.reason') AS reason FROM org_audit_outbox`)
+			.all(),
+	).toEqual([
+		{
+			action: 'unused_jobs.paused',
+			actor: userId,
+			resource: 'pkg',
+			reason: args.reason,
+		},
+	])
+	expect(
+		audit.prepare('SELECT action,reason FROM audit_events ORDER BY id').all(),
+	).toEqual(
+		['paused', 'already_paused'].map((outcome) => ({
+			action: 'adminPackageJobsPause',
+			reason: `actor=${userId} package_id=pkg owner_id=workspace outcome=${outcome} reason=${args.reason}`,
+		})),
+	)
+	const plan = () =>
+		planEnablementRuns({
+			env,
+			orgId: 'workspace',
+			packageId: 'pkg',
+			trigger: { kind: 'cron', instanceId: 'missing', triggerName: 'stale' },
+		})
+	expect((await plan()).skipped[0]?.reason).toBe('paused')
+	await keepPackageJobs(env.APP_DB, owner, {
+		packageId: 'pkg',
+		warnedAt: notice!.warnedAt,
+	})
+	expect(await listIdleJobs(env, owner)).toEqual([])
+	expect(
+		sqlite.prepare('SELECT jobs_paused_at FROM saved_packages').get()
+			?.jobs_paused_at,
+	).toBeNull()
+	expect(
+		sqlite
+			.prepare("SELECT count(*) AS n FROM enablements WHERE state='on'")
+			.get()?.n,
+	).toBe(2)
+})
+
+test('admin pause preserves an existing warning for owner resume', async () => {
+	const { env, sqlite, context } = pauseFixture()
+	sqlite.exec("UPDATE saved_packages SET jobs_warned_at='2026-07-31'")
+	await pause(args, context())
+	expect((await listIdleJobs(env, owner))[0]?.warnedAt).toBe('2026-07-31')
+})
+
+test('a pause during recipient lookup prevents an in-flight reviewer warning', async () => {
+	const { env, sqlite, context } = pauseFixture()
+	sqlite.exec("DELETE FROM enablements WHERE trigger_kind='cron'")
+	loadRecipients.mockImplementationOnce(async () => {
+		await pause(args, context())
+		return [{ email: 'owner@example.com' }]
+	})
+	await reviewUnusedJobs(env)
+	expect((await listIdleJobs(env, owner))[0]?.pausedAt).toBeTruthy()
+	expect(send).not.toHaveBeenCalled()
+})
+
+test('admin pause requires the production run gate and owner controls', async () => {
+	const { context } = pauseFixture()
+	const admin = context()
+	admin.env.SENTRY_ENVIRONMENT = 'preview'
+	await expect(pause(args, admin)).rejects.toThrow('require production')
 })
