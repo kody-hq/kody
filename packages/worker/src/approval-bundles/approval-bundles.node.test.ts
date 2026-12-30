@@ -5,6 +5,7 @@ import {
 } from './approval-bundles.test-support.ts'
 import { expect, test, vi } from 'vitest'
 import { readCredentialProposalId } from '#universal/credential-contracts.ts'
+import * as enablements from '#worker/enablements/service.ts'
 import * as decisions from './repo.ts'
 import * as credentials from '#worker/credentials/credential-approval.ts'
 import { approvalBundleCreateCapability } from '#mcp/capabilities/packages/approval-bundle-create.ts'
@@ -1904,6 +1905,22 @@ test('Approve all reconciles lost claim and mapping responses without a second w
 			(e) => e.action === 'approval.bundle.approve',
 		),
 	).toHaveLength(1)
+})
+
+test('a lost mapping batch response still runs post-commit setup exactly once', async () => {
+	const { t, input } = await pendingPicks()
+	const commit = enablements.runNewEnablementPlans
+	const batches = vi
+		.spyOn(enablements, 'runNewEnablementPlans')
+		.mockImplementationOnce(async (args) => {
+			await commit(args)
+			throw overloaded()
+		})
+	const arm = vi.spyOn(enablements, 'armCronJobsForCallerEnablementIds')
+	const { results } = await t.approveAll(input)
+	expect(results[0]?.result.ok).toBe(true)
+	expect(batches).toHaveBeenCalledTimes(1)
+	expect(arm).toHaveBeenCalledTimes(1)
 })
 
 test('an overloaded release retries only cleanup and leaves the item available immediately', async () => {

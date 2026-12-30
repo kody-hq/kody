@@ -116,6 +116,7 @@ async function approveItem(input: {
 	user: AuthenticatedAppUser
 	ref: ApprovalItemRef
 	fingerprint: string
+	bundleClaim: { decidedAt: string; finish: (() => Promise<void>) | null }
 }): Promise<ApproveOutcome> {
 	const { viewer, ref } = input
 	const notFound = { ok: false as const, error: 'This item is not available.' }
@@ -216,7 +217,7 @@ async function approveItem(input: {
 				proposal: recorded.proposal,
 				fingerprint: input.fingerprint,
 				proposalId: recorded.id,
-				requireRecordedProposal: true,
+				bundleClaim: input.bundleClaim,
 			})
 			switch (outcome.status) {
 				case 'approved':
@@ -549,6 +550,10 @@ async function decideItem(
 			latest,
 		)
 	}
+	const bundleClaim = {
+		decidedAt: claim.decidedAt,
+		finish: null as (() => Promise<void>) | null,
+	}
 	let outcome: ApproveOutcome
 	try {
 		const act = async (): Promise<ApproveOutcome> => {
@@ -559,6 +564,7 @@ async function decideItem(
 				}
 			return approving
 				? await approveItem({
+						bundleClaim,
 						viewer,
 						request: input.request,
 						user: input.user,
@@ -583,7 +589,11 @@ async function decideItem(
 						orgId: bundle.orgId,
 						personId,
 					})
-					if (recorded?.approvedAt) return { ok: true } as const
+					if (recorded?.approvedAt === claim.decidedAt) {
+						await bundleClaim.finish?.()
+						return { ok: true } as const
+					}
+					bundleClaim.finish = null
 				}
 				attempted = true
 				return act()
@@ -609,7 +619,7 @@ async function decideItem(
 		return failure(
 			409,
 			outcome.error,
-			await loadApprovalItemView(viewer, ref, null),
+			await backoff.retry(() => loadApprovalItemView(viewer, ref, null)),
 		)
 	}
 	const { decidedAt } = claim
@@ -658,13 +668,17 @@ async function decideItem(
 							canDeny: false,
 						}
 					: finalized
-						? await loadApprovalItemView(viewer, ref, {
-								itemKey,
-								decision,
-								decidedByUserId: personId,
-								decidedAt,
-							})
-						: await loadCurrentItemView(viewer, bundle.id, ref),
+						? await backoff.retry(() =>
+								loadApprovalItemView(viewer, ref, {
+									itemKey,
+									decision,
+									decidedByUserId: personId,
+									decidedAt,
+								}),
+							)
+						: await backoff.retry(() =>
+								loadCurrentItemView(viewer, bundle.id, ref),
+							),
 		},
 	}
 }

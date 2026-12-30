@@ -310,7 +310,7 @@ export async function approveCredentialProposal(input: {
 	fingerprint: string
 	proposalId?: string | null
 	/** Bundle retries rely on the approval marker committing alongside the mappings. */
-	requireRecordedProposal?: boolean
+	bundleClaim?: { decidedAt: string; finish: (() => Promise<void>) | null }
 }): Promise<CredentialApprovalOutcome> {
 	const { scope, proposal } = input
 	const current = await resolveCredentialApproval(scope, proposal)
@@ -324,14 +324,15 @@ export async function approveCredentialProposal(input: {
 		? await planCredentialProposalApproval({
 				scope,
 				proposalId: input.proposalId,
+				approvedAt: input.bundleClaim?.decidedAt,
 				proposal,
 				resolved: current.resolved,
 			})
 		: null
-	if (input.requireRecordedProposal && !approval)
+	if (input.bundleClaim && !approval)
 		return { status: 'stale', view: current.view }
 	const guards: Array<D1PreparedStatement> = []
-	if (input.requireRecordedProposal && input.proposalId) {
+	if (input.bundleClaim && input.proposalId) {
 		// A late commit from a previous attempt must invalidate this whole batch.
 		guards.push(
 			scope.env.APP_DB.prepare(`SELECT CASE WHEN EXISTS (
@@ -357,7 +358,13 @@ export async function approveCredentialProposal(input: {
 			}),
 		)
 	try {
+		const claim = input.bundleClaim
 		await writeMappingChanges(scope, current.resolved, {
+			onPendingCommit: claim
+				? (finish) => {
+						claim.finish = finish
+					}
+				: undefined,
 			enable: current.enable,
 			sender: proposal.sender,
 			requireUnchanged: true,
