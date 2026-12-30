@@ -1,15 +1,15 @@
 {
-	"commit": "ffb60ffefe569dc6d197f3de2262c7f57520b3d1",
-	"tree": "a904a34d2f4dce44132ce8e10a504fb481d44d3c",
-	"recordedAt": "2026-12-29T23:35:58.433Z",
-	"runId": "52636093257",
+	"commit": "afbb069d522289f5611b6e1b318edf38e2bbdf5f",
+	"tree": "ab47feb69ccca706b46d142806bef32ceef821d7",
+	"recordedAt": "2026-12-30T00:07:25.679Z",
+	"runId": "52641702220",
 	"versions": {
-		"platform": "51020a8d-9268-4d64-bafc-1763538fde53",
-		"runtime": "0926b444-7b71-4154-804a-5f03a95970c7",
-		"origin": "fb8a1040-5bb9-441c-82cd-9e8d0a77364b"
+		"platform": "46e443d0-5c69-4c62-8735-96a9c67ea253",
+		"runtime": "28d6d1cb-5970-406c-8b8e-071e73325588",
+		"origin": "8a7d96c8-e9dc-41b9-a143-94dc3f280da7"
 	},
 	"migrationHead": {
-		"packages/worker/migrations": "e3f8969b61f8411de3e0553a50f51166ab73a723:0569-monthly-safety-cap-snapshots.sql",
+		"packages/worker/migrations": "6fab8ad8053e885422ac213511a1008935afe4ff:0573-partner-applications.sql",
 		"packages/jobs-worker/migrations": "04255dae2991d3fe66efbfc28dee02effa32226b:0012-job-search-pages.sql",
 		"packages/worker/audit-migrations": "f4194daee2da5cf51167ed474a439bf8c465042e:0005-seat-quantity-synced-time.sql"
 	}
