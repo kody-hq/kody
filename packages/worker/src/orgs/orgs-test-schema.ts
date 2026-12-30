@@ -364,6 +364,12 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 			 END`,
 		)
 		.run()
+	for (const statement of [
+		'CREATE TABLE IF NOT EXISTS credential_provider_defaults (org_id TEXT, person_id TEXT, provider TEXT, credential_id TEXT, PRIMARY KEY(org_id,person_id,provider))',
+		'CREATE TABLE IF NOT EXISTS package_credential_picks (org_id TEXT, person_id TEXT, package_id TEXT, need_key TEXT, provider TEXT, credential_id TEXT, PRIMARY KEY(org_id,person_id,package_id,need_key,provider))',
+		'CREATE TABLE IF NOT EXISTS credential_mapping_decisions (org_id TEXT,package_id TEXT,need_key TEXT,kind TEXT,decided_at TEXT,PRIMARY KEY(org_id,package_id,need_key,kind))',
+	])
+		await db.prepare(statement).run()
 	await db
 		.prepare(
 			`CREATE TABLE IF NOT EXISTS credential_mappings (

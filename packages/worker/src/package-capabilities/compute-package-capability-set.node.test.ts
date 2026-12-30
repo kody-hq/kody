@@ -641,3 +641,32 @@ test('a package without an app keeps read and write even when it only uses readO
 	expect(entry).toMatchObject({ kind: 'storage', storageId: t.savedPackage.id })
 	expect(entry?.storageAccess).toBeUndefined()
 })
+
+test('only an explicit app mapping keeps new provider candidates out of the approval fingerprint', async () => {
+	const t = await setup({
+		kody: {
+			app: { entry: 'app/router.ts' },
+			credentials: { mail: { description: 'Send mail' } },
+		},
+	})
+	const first = await t.storeKey('first', 'mail')
+	await t.db
+		.prepare(`INSERT INTO credential_mappings(id,org_id,package_id,need_key,target,credential_ids_json,created_at,updated_at)
+ VALUES('mail-pick',?,?,'mail','org',?,'now','now')`)
+		.bind(t.acmeId, t.savedPackage.id, JSON.stringify([first]))
+		.run()
+	const before = await t.compute()
+	expect(before.capabilitySet.entries).toContainEqual(
+		expect.objectContaining({ credentialId: first }),
+	)
+	await t.storeKey('second', 'mail')
+	expect((await t.compute()).capabilitySet.fingerprint).toBe(
+		before.capabilitySet.fingerprint,
+	)
+	await t.db
+		.prepare("DELETE FROM credential_mappings WHERE id='mail-pick'")
+		.run()
+	expect((await t.compute()).capabilitySet.fingerprint).not.toBe(
+		before.capabilitySet.fingerprint,
+	)
+})

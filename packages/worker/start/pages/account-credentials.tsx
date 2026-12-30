@@ -4,6 +4,9 @@ import { renderBreakableName } from '../components/breakable-name.tsx'
 import { RecordBackLink, useListState } from './record-navigation.tsx'
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { layoutMaxWidths } from '#universal/styles/style-primitives.ts'
+import { updateProviderDefault } from '#start/server/provider-default'
+import { Select } from '../components/input.tsx'
+import { useCredentialMutation } from '../credential-mutation.ts'
 import { useQuery } from '@tanstack/react-query'
 import { SiteLink } from '../components/site-link.tsx'
 import { renderIcon } from '../components/icon.tsx'
@@ -224,6 +227,94 @@ function isPackageScopeOption(value: string): value is PackageScopeOption {
  * (Key, OAuth, MCP server, URL, login, signing, vault), in one searchable
  * list. Metadata only; values never reach this page.
  */
+function ProviderDefaults({
+	payload,
+}: {
+	payload: AccountCredentialsResponse
+}) {
+	const orgSlug = payload.orgSlug
+	const save = useCredentialMutation(
+		{ orgSlug },
+		({
+			provider,
+			credentialId,
+		}: {
+			provider: string
+			credentialId: string | null
+		}) => updateProviderDefault({ data: { orgSlug, provider, credentialId } }),
+	)
+	const defaults = new Map(
+		payload.providerDefaults?.map((item) => [item.provider, item.credentialId]),
+	)
+	const choices = new Map<string, Array<CredentialListItem>>()
+	for (const provider of defaults.keys()) choices.set(provider, [])
+	for (const item of payload.credentials) {
+		if (
+			!item.provider ||
+			item.packageId ||
+			item.status !== 'ok' ||
+			(item.kind === 'mcp' && item.scope === 'personal')
+		)
+			continue
+		const list = choices.get(item.provider) ?? []
+		list.push(item)
+		choices.set(item.provider, list)
+	}
+	if (!choices.size) return null
+	return (
+		<details>
+			<summary>Your provider defaults</summary>
+			<p>
+				These choices apply only to you in this workspace. Changes affect future
+				runs of your jobs, subscriptions and webhooks. Explicit choices,
+				previous automatic picks and package keys take priority.
+			</p>
+			<div css={css({ display: 'grid', gap: spacing.md, maxWidth: 480 })}>
+				{[...choices].map(([provider, items]) => {
+					const current = defaults.get(provider)
+					return (
+						<label
+							key={provider}
+							css={css({ display: 'grid', gap: spacing.xs })}
+						>
+							{provider}
+							<Select
+								disabled={save.isPending}
+								value={current ?? ''}
+								onChange={(event) =>
+									save.mutate({
+										provider,
+										credentialId: event.target.value || null,
+									})
+								}
+							>
+								<option value="">No default</option>
+								{current && !items.some((item) => item.id === current) ? (
+									<option value={current} disabled>
+										Unavailable. Choose another credential or clear this
+										default.
+									</option>
+								) : null}
+								{items.map((item) => (
+									<option key={item.id} value={item.id}>
+										{item.name} ({scopeLabel(item)})
+									</option>
+								))}
+							</Select>
+						</label>
+					)
+				})}
+			</div>
+			{save.isError ? (
+				<p role="alert">
+					Could not save this default. Refresh and choose an available
+					credential.
+				</p>
+			) : null}
+		</details>
+	)
+}
+
 export function AccountCredentialsRoute({
 	payload,
 	currentHref,
@@ -571,6 +662,7 @@ export function AccountCredentialsRoute({
 					) : null
 				}
 			/>
+			<ProviderDefaults payload={payload} />
 			<PendingPlatformSignIns actorKey={actorKey} orgSlug={orgSlug} />
 			{selectedMissing
 				? renderCredentialsError({

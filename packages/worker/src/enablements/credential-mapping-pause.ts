@@ -1,3 +1,7 @@
+import {
+	packagePreferences,
+	preferredPick,
+} from '#worker/credentials/credential-preferences.ts'
 /**
  * A trigger instance's stored credential picks (its `enablement` mapping
  * rows) are checked before each run: a pick the enabler can no longer Use
@@ -110,6 +114,11 @@ export async function checkEnablementMappedCredentials(input: {
 			needKey: undefined,
 			request: input.request,
 		})
+		const preferences = await packagePreferences(
+			input.env.APP_DB,
+			input.request,
+			packageId,
+		)
 		for (const need of requiredExecutorNeeds) {
 			const rows = mappings.filter((row) => row.needKey === need.key)
 			const mapped = (target: 'enablement' | 'mine') =>
@@ -137,7 +146,12 @@ export async function checkEnablementMappedCredentials(input: {
 							: null,
 				}
 			}
-			if (resolveNeedCandidates(need, usableCredentials).autoPick) continue
+			const { credential } = preferredPick(
+				need,
+				resolveNeedCandidates(need, usableCredentials),
+				preferences,
+			)
+			if (credential && !credential.expired) continue
 			return {
 				reason: 'credential_access',
 				permission: null,
@@ -149,6 +163,11 @@ export async function checkEnablementMappedCredentials(input: {
 	}
 	const requiredOrMapped = new Map(
 		declared.map((pick) => [pick.needKey, pick.ids]),
+	)
+	const preferences = await packagePreferences(
+		input.env.APP_DB,
+		input.request,
+		packageId,
 	)
 	for (const need of requiredExecutorNeeds) {
 		if (!requiredOrMapped.has(need.key)) continue

@@ -242,6 +242,7 @@ export type AccountCredentialsResponse = CredentialListResponse & {
 	/** The selected credential's id when its raw signing failed to load. */
 	selectedRawSigningUnavailableFor: string | null
 	/** Secrets and vaults with local reads on, by credential. */
+	providerDefaults?: Array<{ provider: string; credentialId: string }>
 	localReadBadges: Record<string, CredentialLocalReadBadge>
 	orgSlug: string
 	/** Where the viewer's personal credentials are managed. */
