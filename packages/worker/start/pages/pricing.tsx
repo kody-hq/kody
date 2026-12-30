@@ -58,7 +58,15 @@ export function PricingPage() {
 					<Stack gap="sm" css={walletSectionCss}>
 						<h3>Runs</h3>
 						<p>
-							{runRate} per 1,000 runs. Compute and storage also use credits.
+							{runRate} per 1,000 runs. The same rate applies on your own
+							machine. Hosted compute, database reads and writes also use
+							credits.{' '}
+							<TextLink
+								href="/docs/credits-and-usage#batching-local-runs"
+								tone="prose"
+							>
+								See how batching local runs reduces fees.
+							</TextLink>
 						</p>
 					</Stack>
 				</Stack>

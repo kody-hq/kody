@@ -23,9 +23,10 @@ Pass `--remote` to use Kody's routing instead. With no routing flags, it uses
 your default chain, or Kody cloud if you have no chain. Local failures do not
 retry remotely.
 
-The CPU on your machine and Kody’s proxy CPU use no credits. Calls that start
-hosted work or read package storage can still count toward your
-[monthly usage](./credits-and-usage.md).
+The CPU on your machine and Kody’s proxy CPU use no credits. Kody still charges
+the run fee for each recorded `execute` call. See how
+[batching local runs](./credits-and-usage.md#batching-local-runs) reduces run
+fees. Hosted work and package storage reads can also use credits.
 
 Linux, macOS, and Windows are supported (x64 and arm64; Windows on Arm uses x64
 workerd). Docker is not required. Local clocks advance during CPU work, unlike

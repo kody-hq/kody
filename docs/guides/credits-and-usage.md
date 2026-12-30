@@ -35,6 +35,24 @@ top-ups and automatic refills. It applies even with a positive balance. Contact
 us about Enterprise for higher limits. Once usage billing is active, Kody shows
 alerts only in the app at 50%, 75% and 100% of the monthly allowance.
 
+## Batching local runs
+
+When you use a local execution context on your own machine, each `execute` call
+still goes through Kody. You pay the same run fee even though your machine
+supplies the CPU. Calling an imported package function in a loop within one
+`execute` call still counts as one run. If the function starts a separate job,
+that job has its own run fee.
+
+Suppose you process 1,000 items locally at $0.02 per 1,000 runs.
+
+- **One item per call** takes 1,000 runs. The run fees are 1,000 / 1,000 ×
+  $0.02 = **$0.02**.
+- **100 items per call** takes 10 runs. The run fees are 10 / 1,000 ×
+  $0.02 = **$0.0002**.
+
+To reduce run fees, batch related work by looping over the items in each
+`execute` call. Other usage, such as storage writes, costs extra.
+
 ## Activity and outbound requests
 
 On Free, unique execute workers, job runs and automation invocations show usage
