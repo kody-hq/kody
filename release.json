@@ -1,12 +1,12 @@
 {
-	"commit": "9bdad78bea3d7b4a832199a15aa87c50722ae8fb",
-	"tree": "d05122ffa74f7d4cf591e83289975679d7a586cd",
-	"recordedAt": "2026-12-30T07:15:38.544Z",
-	"runId": "52700644133",
+	"commit": "420b7c2bf61ae2bf35f6a3507178ee86c9f7afc2",
+	"tree": "bde63f0265054a58f5890d749d6cdf445daff582",
+	"recordedAt": "2026-12-30T16:17:27.701Z",
+	"runId": "52788648286",
 	"versions": {
-		"platform": "dac8fbfc-bdbc-4f71-ba92-e95e1e260e39",
-		"runtime": "f1a4bb48-a5c1-49c4-baa2-27a09bdc67d0",
-		"origin": "fb66d61e-99e5-48db-9468-b9fadd25d1d3"
+		"platform": "1f80036f-2ae6-4c21-8a41-e383ec950d10",
+		"runtime": "1e40fa8a-41b3-47db-aee6-854984c384b6",
+		"origin": "358f34c0-08df-42fd-9934-f05b5cb63770"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "9795ff60b0aa93a2d87ae1df5163f0802e436d32:0580-tracked-usage-start.sql",
