@@ -1,7 +1,4 @@
--- Preserve the original timestamp without treating old applications as consent.
-ALTER TABLE partner_applications ADD COLUMN legacy_approved_at TEXT;
-UPDATE partner_applications SET legacy_approved_at = approved_at;
-ALTER TABLE partner_applications DROP COLUMN approved_at;
+-- Legacy writers leave clients NULL. Keep their rows outside enrollment.
 ALTER TABLE partner_applications ADD COLUMN clients TEXT;
 ALTER TABLE partner_applications ADD COLUMN signup_invited INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE partner_applications ADD COLUMN invitation_sent_at TEXT;
@@ -10,7 +7,7 @@ ALTER TABLE partner_applications ADD COLUMN person_id TEXT;
 ALTER TABLE partner_applications ADD COLUMN accepting_at TEXT;
 ALTER TABLE partner_applications ADD COLUMN welcome_sent_at TEXT;
 CREATE UNIQUE INDEX partner_application_email ON partner_applications(email)
-  WHERE legacy_approved_at IS NULL;
+  WHERE clients IS NOT NULL;
 
 -- Pin a fresh id, never grant access to an org based on a claimable handle.
 CREATE TABLE partner_program (

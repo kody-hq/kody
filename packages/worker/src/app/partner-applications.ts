@@ -43,11 +43,12 @@ export async function applyForPartnership(
 		member &&
 		member.stable_user_id === personId &&
 		member.email_verified_at !== null
+	// The old worker requires a non-null approved_at. An empty value carries no approval timestamp.
 	// Only the verified owner can replace details entered by a stranger.
 	await env.APP_DB.prepare(`INSERT INTO partner_applications
- (name,email,applicant_type,company,note,clients,submitted_at,signup_invited)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?)
- ON CONFLICT(email) WHERE legacy_approved_at IS NULL DO UPDATE SET
+ (name,email,applicant_type,company,note,clients,submitted_at,signup_invited,approved_at)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, '')
+ ON CONFLICT(email) WHERE clients IS NOT NULL DO UPDATE SET
  name=excluded.name, applicant_type=excluded.applicant_type,company=excluded.company,
  note=excluded.note,clients=excluded.clients
  WHERE ? AND accepted_at IS NULL`)

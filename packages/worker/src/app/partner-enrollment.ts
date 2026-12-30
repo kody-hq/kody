@@ -15,7 +15,7 @@ export async function notifyPartner(
 	const now = new Date().toISOString()
 	const claim =
 		await env.APP_DB.prepare(`UPDATE partner_applications SET ${column} = ?
- WHERE email = ? AND legacy_approved_at IS NULL AND ${column} IS NULL AND ${condition}`)
+ WHERE email = ? AND clients IS NOT NULL AND ${column} IS NULL AND ${condition}`)
 			.bind(now, email)
 			.run()
 	if (!claim.meta.changes) return
@@ -23,7 +23,7 @@ export async function notifyPartner(
 		await sendPartnerEmail(env, email, kind)
 	} catch (error) {
 		await env.APP_DB.prepare(
-			`UPDATE partner_applications SET ${column} = NULL WHERE email = ? AND legacy_approved_at IS NULL AND ${column} = ?`,
+			`UPDATE partner_applications SET ${column} = NULL WHERE email = ? AND clients IS NOT NULL AND ${column} = ?`,
 		)
 			.bind(email, now)
 			.run()
@@ -44,7 +44,7 @@ export async function acceptPartner(
  FROM users u JOIN partner_applications a ON a.email = lower(u.email)
  WHERE u.stable_user_id = ? AND u.email_verified_at IS NOT NULL
  AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND u.deleting_at IS NULL
- AND u.guest_expires_at IS NULL AND a.legacy_approved_at IS NULL
+ AND u.guest_expires_at IS NULL AND a.clients IS NOT NULL
  AND (a.person_id IS NULL OR a.person_id = u.stable_user_id)
  AND ${submittedEmail ? 'a.email = ?' : 'a.signup_invited = 1'}`)
 		.bind(personId, ...(submittedEmail ? [submittedEmail] : []))
@@ -63,7 +63,7 @@ export async function acceptPartner(
 		const stale = new Date(now.getTime() - 5 * 60_000).toISOString()
 		const claimed = await db
 			.prepare(`UPDATE partner_applications SET person_id = ?, accepting_at = ?
- WHERE email = ? AND legacy_approved_at IS NULL AND accepted_at IS NULL
+ WHERE email = ? AND clients IS NOT NULL AND accepted_at IS NULL
  AND (person_id IS NULL OR person_id = ?)
  AND (accepting_at IS NULL OR accepting_at < ?)`)
 			.bind(personId, lease, partner.email, personId, stale)
