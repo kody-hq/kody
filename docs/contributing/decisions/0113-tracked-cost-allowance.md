@@ -1,4 +1,4 @@
-# 0113: A monthly tracked-cost allowance per organization
+# 0113: A monthly credit allowance per organization
 
 - **Status:** proposed
 - **Date:** 2026-12-29
@@ -13,21 +13,22 @@ changes and added seats stay closed.
 ## Decision
 
 The launch migration records the UTC cutoff once in
-`tracked_usage_start.started_at`. Free organizations created through that
-instant receive $15 in included credit. Later organizations receive $10. At the
-start of each UTC calendar month, the included balance resets to its full
+`tracked_usage_start.started_at`. The standard monthly allowance is
+$10. Preserve existing
+allowances at the cutoff. At the start of each month, the included balance resets to its full
 amount. Unused included credit expires. Usage draws from this balance first.
 Purchased and other wallet credits carry over. Usage shows both balances
 separately, accounting for wallet usage awaiting settlement. Switching a
 subscription preserves the creation cohort. Both the allowance and prepaid usage
-use one configurable 5x multiplier over tracked cost. Apply it once at accrual.
+use the same rates. Apply them once at accrual.
 Retain existing balances and pending welcome grants, and end new welcome grants.
 The organization usage page shows an in-app alert at 50%, 75% and 100% of the
 monthly allowance. Count new worker days, verified customer CPU, both classes of
 Durable Object rows read and writes by customer code to storage or app state.
-Count each new run record for an execute, job, trigger or webhook once. At
-$0.004 per 1,000 runs, the 5x rate uses $0.02 in credits. Package app HTTP
-requests stay on the request and worker time meters.
+Count each new run record for an execute, job, trigger or webhook once.
+Runs cost $0.02
+in credits per 1,000 runs. Package app HTTP requests stay on the request and
+worker time meters.
 
 Attribute observable SQL, index, key-value and alarm writes per organization.
 Kody bookkeeping writes contribute to internal cost in Admin Insights and to the

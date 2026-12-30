@@ -760,7 +760,7 @@ function createPackageAppErrorResponse(input: {
 			summary:
 				'This organization has used its monthly allowance and has no prepaid credits left, so the app is paused.',
 			nextStep: input.creditsPath
-				? `Add credits at ${input.creditsPath} to keep going, or wait for the allowance to reset next UTC month.`
+				? `Add credits at ${input.creditsPath} to keep going, or wait for the allowance to reset next month.`
 				: packageAppIncludeRecovery,
 		},
 		'monthly-safety-cap': {
@@ -768,7 +768,7 @@ function createPackageAppErrorResponse(input: {
 			summary:
 				'This organization reached a monthly safety cap, so the app is paused. Adding credits does not lift it.',
 			nextStep:
-				'Wait for the cap to reset next UTC month, or contact support@kody.codes about Enterprise.',
+				'Wait for the cap to reset next month, or contact support@kody.codes about Enterprise.',
 		},
 		'runtime-bundle-pending': {
 			title: 'Package app is still preparing',

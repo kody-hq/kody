@@ -120,7 +120,7 @@ export const monthlySafetyCaps: Record<
 	MonthlySafetyCapDefinition
 > = {
 	tracked_cost_cents: {
-		label: 'Tracked cost',
+		label: 'Usage',
 		unit: 'cents',
 		limitKey: 'tracked_cost_cents_safety_cap_per_month',
 		field: 'maxTrackedCostCentsPerMonth',

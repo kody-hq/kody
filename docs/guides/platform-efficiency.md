@@ -19,10 +19,10 @@ they fall back.
 
 ## Runs
 
-Runs cost $0.02 in credits per 1,000 runs at the 5x rate. Each run record
-created by an `execute` call, job, trigger or webhook counts once, even when the
-same worker handles multiple runs. Package app HTTP requests count toward
-requests and worker time, not runs.
+Runs cost $0.02 in credits per 1,000 runs. Each run record created by an
+`execute` call, job, trigger or webhook counts once, even when the same worker
+handles multiple runs. Package app HTTP requests count toward requests and
+worker time, not runs.
 
 ## Unique worker-days
 
@@ -44,21 +44,19 @@ per UTC day. Identity follows actor, storage context, code, and your modules
 (republishing changes it); Kody deploys do not add a charge. Local runs use zero
 cloud worker units unless they fall back. `execute` reports `ranOn.workerUnits`.
 
-See **Unique worker-days** under `/@<slug>/-/usage` or `usageGet`. Under current
-prepaid pricing, new organizations get
-$10 in free credits each UTC calendar month.
-Organizations that existed at launch get $15
-each UTC calendar month. Unused allowance does not roll over. Usage draws on
+See **Unique worker-days** under `/@<slug>/-/usage` or `usageGet`. Each
+organization gets
+$10 in free credits each calendar month. Unused allowance does not roll over. Usage draws on
 that allowance first, then on prepaid credits. All meters share a single $2,500
-usage credit ceiling per organization per UTC calendar month, including usage
-paid with manually purchased credits. See
+usage credit ceiling per organization per calendar month, including usage paid
+with manually purchased credits. See
 [Credits and usage](./credits-and-usage.md#when-credits-run-out).
 
 ### Usage warnings
 
 Kody shows in-app alerts at 50%, 75% and 100% of the monthly allowance. If you
 use the full allowance and run out of prepaid credits, new runs stop until you
-add credits or the next UTC calendar month starts.
+add credits or the next calendar month starts.
 
 To see what starts the most workers, open **Where it went** on the usage page or
 call `usageByPackageGet`. Open a package to see its meter totals. Open Ad hoc to
