@@ -11,74 +11,51 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   every path is under `docs/`, ends in `.md`, `.mdx` or `.mdc`, or is a LICENSE
   / LICENCE / COPYING / NOTICE text file. Source renames to markdown still count
   as code.
-- `git push` runs `node tools/git-hook-checks.ts pre-push`. Non-docs pushes run
-  CI's `pnpm run lint` and `pnpm run format:check` (a few seconds each, and they
-  parse every file without the Nx cache), `pnpm run typecheck`, `pnpm run knip`,
-  then related unit tests separately for `node-unit` and `workers-unit`, with
-  `CI=1`. Related inputs are the pushed, non-deleted JavaScript/TypeScript
-  source and test paths changed since the remote tip (all updated refs, not just
-  the last commit); a new branch diffs from its merge base with `origin/HEAD`,
-  `origin/main`, or `main`. The hook prints that base and the paths. Related
-  tests are the tests that loaded one of those paths in a recent Validate test
-  module map (`tools/vitest-related-observed.ts`) whose tree is in this branch's
-  history. If the ten most recent runs on GitHub have no match, the hook also
-  checks previously downloaded maps. It requires a complete set of shards for
-  that project from a single tree in the same history. Without a compatible map
-  (or with `KODY_PRE_PUSH_TEST_SELECTION=related`) the hook uses
-  `vitest related`. A shared module such as a run log or a search tool
-  definition relates to most of a project, so each project is capped (40
-  `workers-unit` and 150 `node-unit` test files): the hook runs the tests
-  closest to the pushed paths (pushed tests, then tests named after a pushed
-  module, then by directory distance), prints which test files ran and which
-  were skipped, and leaves the skipped ones to CI's full suites. Pushes touching
-  `packages/worker/src` or `packages/jobs-worker/src` scripts also run CI
-  Static's `node tools/soft-delete-read-filter.ts` (under a second). Projects
-  with no related tests pass. CI and `pnpm run validate` remain the full gates;
-  local `test:node` runs once and validate uses CI shards when a shared cache is
-  set or `KODY_CI_SHARDS=1`.
-- Global pushed paths fall back to full `pnpm run test:push`: any package.json,
-  pnpm-lock.yaml, pnpm-workspace.yaml, vitest*.ts, vite.config.ts, tsconfig*,
-  nx.json, project.json, wrangler*.jsonc, migrations directory, `patches/**`, or
-  `tools/vitest-global-setup*`. Without a map, a pushed
-  `packages/worker/src/test-support/**` path relates to the whole project (still
-  capped). Deleted globals also force full tests. The hook logs why it chose the
-  full suite (which global paths, or which fallback below). Unreadable pushed
-  paths, or changes without usable related sources (such as assets), fall back
-  to full tests. Deleted-only source changes have no related inputs but still
-  typecheck. Pushed paths whose content matches `origin/main` (else `main`) came
-  from merging main, so they are left to main's CI: they neither force full
-  tests nor feed related selection, and a merge-only push skips unit tests.
-  Runtime filesystem reads, generated/virtual modules and computed dynamic
-  imports can escape dependency selection: related tests are fast feedback, not
-  proof equivalent to the complete CI gate.
-- Knip and full `test:push` retain independent tree-SHA provenance skips from
-  `pnpm run validate` or successful full pre-push checks, stored in
-  `.tmp/git-hook-provenance.json`. Related tests **never** record full
-  `test:push` provenance. Typecheck still runs on non-docs pushes, even when
-  provenance skips Knip/tests. The tested worktree must remain unchanged and
-  match a pushed tree before provenance is recorded.
-- Docs-only pushes skip typecheck, Knip and tests. Skills markdown and
-  `skills-lock.json` additionally run `node tools/check-skills-lock.ts`;
-  executable skill files keep the non-docs checks. Unreadable path lists run the
-  skills check too. Branch deletions run no checks. Existing branches diff
-  remote and local tips; new branches diff a merge base from `origin/HEAD`,
-  `origin/main`, or `main`. Progress logs tick every 30 seconds.
+- `git push` checks the complete range since the remote tip. For a new branch it
+  uses the merge base with `origin/HEAD`, `origin/main` or `main`. It leaves
+  changes identical to main out of test selection. If Git can't read the range,
+  fetch the remote branch and main, then retry. Deleting a branch runs nothing.
+- Non-docs pushes run lint, formatting, typechecks, Knip and **targeted tests**.
+  Skill edits still check `skills-lock.json`. Decision numbers and soft-delete
+  reads get their own checks when relevant. Shared files like `package.json`,
+  lockfiles, migrations and workflows select explicit tests in
+  [the selector](../../../tools/targeted-tests.ts). An asset without a related
+  test never triggers every suite.
+- The selector follows local imports, re-exports and literal dynamic imports,
+  including references to deleted files. It can use a previously downloaded
+  module map from this branch's history. For diagnostics,
+  `KODY_PRE_PUSH_TEST_SELECTION=observed` also looks up maps on GitHub and
+  `KODY_PRE_PUSH_TEST_SELECTION=related` uses Vitest's dependency traversal. The
+  hook ranks tests by import distance, then directory. It selects up to 32 Node
+  and 12 Workers files, always including edited tests even over the limit. CLI
+  and desktop changes select matching native test files, with a smoke test when
+  none match.
+- [Ship](../fast-deploys.md#check-a-change-before-commit) records the unit files
+  that passed in this worktree. A push of the same clean tree on the same base
+  and Node runtime runs the remaining selection. The record stays in the
+  worktree's Git directory. A retry clears it before testing. A successful
+  related run can cover the same tree and inputs on a push retry. Knip and full
+  local unit results have separate entries in `.tmp/git-hook-provenance.json`. A
+  targeted pass cannot populate the full-suite cache.
+- A focused check can miss a dependency loaded by a computed path or filesystem
+  read. Cover that behavior directly before commit. Nightly Validate runs the
+  complete matrix on main once a day at 09:23 UTC. Use its manual dispatch for
+  an explicit full diagnostic run.
 - `test:push` retains serial full Node/Workers suites and ADR 0011 Workers
   isolation. CI uses two Node and two Workers shards, keyed separately in Nx by
   `NODE_TEST_SHARD` and `WORKERS_TEST_SHARD`; local suites remain unsharded when
   these variables are unset. Each Workers shard caps concurrency at three on its
-  runner. Workers keeps a 40s test/hook timeout; Node keeps 20s. Each CI Node
-  shard retains its conservative watch 700s / hard 840s job budget until new
-  sharded timing data supports tightening it. Each Workers shard retains the
-  watch 620s / hard 780s attempt budget and one timeout retry.
-  `KODY_VALIDATE_LOAD=1` only lowers Workers concurrency during local validate;
-  it is not hashed by Nx because it changes neither assertions nor budgets. Keep
-  `pnpm run hooks:ensure` wired through the Cloud Agent dispatcher (see
+  runner. Workers keeps a 40s test/hook timeout and Node keeps 20s. Nightly
+  reports slow Node shards at 700s and 840s. The GitHub job times out after 15
+  minutes. Workers reports slow shards at 620s and gets one retry on a fresh
+  runner after a 780s attempt timeout. `KODY_VALIDATE_LOAD=1` only lowers
+  Workers concurrency during local validate; it is not hashed by Nx because it
+  changes neither assertions nor budgets. Keep `pnpm run hooks:ensure` wired
+  through the Cloud Agent dispatcher (see
   [cloud-agents.md](../cloud-agents.md#git-hooks)).
-- Push-time hooks intentionally stop short of `pnpm run validate`; Playwright
-  E2E, MCP E2E, and repo-wide format checks remain explicit checks because they
-  are heavier than the push gate.
-- `pnpm run validate` is the single authoritative local gate. It is read-only.
+- Run affected Playwright specs before committing browser changes. The push hook
+  leaves browser coverage to the developer and GitHub's targeted checks.
+- `pnpm run validate` is available for a deliberate full local diagnostic.
   `prevalidate` runs `install:check`, then builds the worker-bundler and
   guide-catalog modules, so a snapshot whose `node_modules` lags
   `pnpm-lock.yaml` fails with `run pnpm install --frozen-lockfile` instead of
@@ -96,20 +73,22 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   other checks finish, keeping CPU measurements free of build contention (#2475,
   #2759). The unit-test and Playwright legs set `CI=1` so timeouts, worker
   limits, and Nx cache hashes match GitHub Actions.
-- GitHub Actions requires one `✅ Validate` verdict. To limit demand on free
-  runners, lint, typecheck and MCP share a job, and the Linux CLI job covers
-  desktop, host commands and any required dev-runtime tests. Windows CLI and
-  macOS host tests run on PRs touching native or shared inputs. A failed path
-  lookup runs both platforms. Nightly Validate also exercises Windows Arm and
-  Apple Silicon. Deploy rehearsal runs after Static for same-repo PRs that touch
-  deployment paths.
-- The browser suite runs on four [balanced shards](../end-to-end-testing.md) and
-  [UI verify](../ui-verify.md) runs in one job. Validate uses GitHub's
-  `ubuntu-24.04` runners for Linux. The `CI_RUNNER` repository variable can
-  override the heavy jobs. The lookup, report and verdict stay on GitHub. A main
-  push can reuse the tested Worker bundle only when the tree, base and CI inputs
-  (including the runner label) match a trusted, passing run. Otherwise it runs
-  the full main suite.
+- GitHub requires one `✅ Validate` verdict. For a PR, merge queue entry or main
+  push without reusable evidence, GitHub runs static checks, targeted tests and
+  the release build. The tested tree must match the built tree. Platform changes
+  get Windows and macOS checks where applicable. Deployment changes in a
+  same-repo PR still require an isolated rehearsal. A missing result or failed
+  job blocks the gate.
+- A trusted [signed Ship result](../fast-deploys.md) can replace the targeted
+  test job on an eligible PR. Main can reuse a passing release only when the
+  tree, base and CI inputs match. A miss triggers targeted checks.
+- Nightly Validate includes four
+  [balanced browser shards](../end-to-end-testing.md),
+  [UI verify](../ui-verify.md), full CLI, desktop, runtime and unit coverage,
+  Windows Arm and Apple Silicon. The nightly Mac job also runs the sandbox and
+  local build files because the full Linux CLI suite skips their macOS cases.
+  Linux jobs default to `ubuntu-24.04`. The lookup, report and verdict stay on
+  GitHub.
 - Agents can [prepare checks](../fast-deploys.md) with
   `pnpm run ci:prepare:kody`. Kody brokers short-lived cache access. Leave local
   reads off and keep the shared key out of the agent environment.
@@ -189,9 +168,8 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   the pre-commit hook) and is the explicit opt-in for mutating auto-fixes. It is
   never required to pass `validate`.
 - `pnpm run format` applies formatting updates on its own.
-- `pnpm run test:push` runs the full `test:node` and `test:workers` suites.
-  Husky uses it for global/unreadable-path fallbacks; CI always runs full
-  coverage (Node split across two shards).
+- `pnpm run test:push` runs the full `test:node` and `test:workers` suites. It
+  is an explicit command. Husky never invokes it.
 - `pnpm run test:e2e:run` ensures Playwright Chromium is installed before the
   suite starts, so `pnpm run validate` self-heals on a fresh machine.
 - Use `pnpm run test:e2e:ensure` when you want to prefetch Playwright browsers

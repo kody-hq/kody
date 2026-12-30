@@ -207,7 +207,7 @@ export type ApprovalBundleDecisionResponse =
 	| { ok: false; error: string; item: ApprovalItemView | null }
 
 /** Approve all runs at most this many independent package groups at once. */
-export const approvalBundleApproveConcurrency = 4
+export const approvalBundleApproveConcurrency = 2
 
 /** What one Approve all request reports as each item starts and finishes. */
 export type ApprovalBundleApproveAllEvent =
@@ -338,3 +338,6 @@ export function describeApprovalItem(item: ApprovalItemView) {
 	})
 	return `${item.title}${where}: ${item.summary}${grants.length > 0 ? ` ${grants.join('; ')}.` : ''}`
 }
+
+export const approvalOverloadedMessage =
+	'Kody is temporarily overloaded. Wait a moment, then retry the remaining approvals.'

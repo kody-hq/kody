@@ -154,6 +154,13 @@ test('agent wiki playbooks are public in both docs and markdown indexes', async 
 	}
 })
 
+test('the audit guide warns about immediate publication before recording', async () => {
+	const guide = (await readDetail('agent-wiki-package-audit'))?.body
+	expect(guide).toMatch(
+		/confirm the owner wants immediate public access[\s\S]*internet_visible[\s\S]*packageSecurityAuditRecord[\s\S]*self_published[\s\S]*approval_url/,
+	)
+})
+
 test('the Zoom review guide opens by direct link and stays out of public indexes', async () => {
 	const guide = await call(createDocDetailMarkdownHandler, '/docs/zoom.md', {
 		slug: 'zoom',

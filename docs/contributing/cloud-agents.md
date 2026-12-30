@@ -59,8 +59,8 @@ On a trusted VM configured with the
 [remote cache](../../packages/nx-cache/readme.md), `pnpm run test:push` runs two
 Node shards and two Workers shards. `pnpm run validate` also runs the four
 browser shards. Each suite runs its shards in sequence so they can share a
-checkout. Hooks may select related tests. Only a complete matching Nx task can
-warm the corresponding CI check.
+checkout. Hooks run targeted tests. Only a complete matching Nx task can warm
+the corresponding CI check.
 
 ## Git hooks
 
@@ -71,13 +71,13 @@ that dispatcher with Husky via `.cursor-original-hooks-path`. Hook processes,
 `NODE_OPTIONS` sets one (#4114, #4531).
 
 - Pre-commit: lint-staged, `install:check`, `migrations:check` (no typecheck).
-- Pre-push: typecheck, Knip and related node and workers tests for changed paths
-  (falls back to full `pnpm run test:push` for global inputs); docs-only pushes
-  skip them. Skills changes still run `tools/check-skills-lock.ts`. Details:
-  [checks](./setup/checks.md).
-- Playwright is not in the push hook; run `pnpm run test:e2e:run` or
-  `pnpm run validate`. `wrangler-env.ts` defaults `X_LOCAL_EXPLORER=false` on
-  `dev` because the local explorer causes a reload loop on these VMs.
+- Pre-push runs lint, formatting, typechecks, Knip and
+  [targeted tests](./setup/checks.md). Docs-only pushes skip them. Skill edits
+  still run `tools/check-skills-lock.ts`. Shared inputs select focused tests.
+  The complete matrix runs daily in Nightly Validate.
+- Run affected Playwright specs before committing. `wrangler-env.ts` defaults
+  `X_LOCAL_EXPLORER=false` on `dev` because the local explorer causes a reload
+  loop on these VMs.
 
 ## Dependency install
 
@@ -132,7 +132,7 @@ A worktree whose `pnpm-lock.yaml` differs from the main checkout's needs its own
 Git hooks are shared. The Cursor dispatcher's `.cursor-original-hooks-path`
 names one Husky directory for every checkout, so `git push` from the worktree
 runs the main checkout's `.husky` scripts with the worktree as the working
-directory (`test:push` tests the worktree). `pnpm run hooks:ensure`,
+directory (tests run in the worktree). `pnpm run hooks:ensure`,
 `pnpm install --frozen-lockfile`, and `pnpm install` (through `prepare`) rewrite
 that file to the checkout they run in. After running one of them in a worktree,
 run `pnpm run hooks:ensure` in the main checkout before
@@ -216,7 +216,7 @@ the full error are in [Running one file](./test-runners.md#running-one-file).
 | Start or reuse dev | `pnpm run dev:ensure` (prints the resolved URL)                                                                                                                           |
 | Migrate local D1   | `pnpm run migrate:local`                                                                                                                                                  |
 | Seed test login    | `node tools/seed-test-data.ts --local` (see seeding note below)                                                                                                           |
-| Full validate gate | `pnpm run validate` (CI runs the same checks as parallel jobs)                                                                                                            |
+| Full validate gate | `pnpm run validate` (full local diagnostic)                                                                                                                               |
 | One Vitest file    | Repo root: `pnpm exec vitest run --project 'node-unit*'` or `--project 'workers-unit*'` plus a repo-relative path ([Focused Vitest runs](#focused-vitest-runs))           |
 | Manual PR preview  | `pnpm run preview:manual-test` (see preview-manual-testing.md)                                                                                                            |
 | App verification   | `pnpm run control-kody doctor` then `login` / `request` (`--dump` / `--contains` for HTML) / `map --check` / `preview` / `health` (see [control-kody](./control-kody.md)) |

@@ -783,6 +783,7 @@ export async function writeMappingChanges(
 		also?: ReadonlyArray<D1PreparedStatement>
 		guards?: ReadonlyArray<D1PreparedStatement>
 		requireUnchanged?: boolean
+		onPendingCommit?: (finish: (() => Promise<void>) | null) => void
 		webhookMappings?: Awaited<
 			ReturnType<typeof checkWebhookApproval>
 		>['checkedMappings']
@@ -842,9 +843,7 @@ export async function writeMappingChanges(
 	}
 	const db = scope.env.APP_DB
 	const audit = orgAuditWriterFromRequest(scope.env, scope.request)
-	// Approval-gated enablements this write turned on or mapped, whose approval
-	// is recorded once it commits.
-	let approvedEnablementIds: Array<string> = []
+
 	// Keep every default's first observation across the one permitted retry.
 	// Replanning from scratch could turn a concurrent winner back on after
 	// someone disabled it, even when a different trigger caused the retry.
@@ -1057,6 +1056,31 @@ export async function writeMappingChanges(
 				),
 			)
 		}
+		const cronEnablementIds = [...enabledIds, ...newInstanceIds]
+			.filter(([trigger]) => trigger.kind === 'cron')
+			.map(([, enablementId]) => enablementId)
+		// Preserve the exact planned IDs if the batch commits but its response is lost.
+		const finish = async () => {
+			if (statements.length > 0) noteCredentialMappingWritesCommitted(db)
+			// The write is committed. Arming is best-effort: a thrown error would
+			// invite a retry, and a retried createInstance inserts a second
+			// enablement. Turning the trigger on again or jobUpdate arms it later.
+			try {
+				await armCronJobsForCallerEnablementIds({
+					env: scope.env,
+					request: scope.request,
+					orgId: scope.savedPackage.userId,
+					enablementIds: cronEnablementIds,
+				})
+			} catch (error) {
+				console.error('credential mapping: arming cron jobs failed', {
+					enablementIds: cronEnablementIds,
+					error: error instanceof Error ? error.message : String(error),
+				})
+			}
+			await recordApprovals(scope, [...gatedIds])
+		}
+		options.onPendingCommit?.(finish)
 		try {
 			await runNewEnablementPlans({
 				db,
@@ -1087,37 +1111,18 @@ export async function writeMappingChanges(
 			}
 			throw error
 		}
-		approvedEnablementIds = [...gatedIds]
-		if (statements.length > 0) noteCredentialMappingWritesCommitted(db)
+
 		for (const plan of auditPlans) {
 			await commitOrgAuditOutbox({ ...audit, appDb: db }, plan)
 		}
-		return [...enabledIds, ...newInstanceIds]
-			.filter(([trigger]) => trigger.kind === 'cron')
-			.map(([, enablementId]) => enablementId)
+		await finish()
+		options.onPendingCommit?.(null)
 	}
 	// A competing insert rolls back the entire batch. Substitute only the
 	// observed winners and verify each revision in the retry's transaction.
 	for (let attempt = 0; attempt < 2; attempt++) {
 		try {
-			const cronEnablementIds = await commitMappingWrite()
-			// The write is committed. Arming is best-effort: a thrown error would
-			// invite a retry, and a retried createInstance inserts a second
-			// enablement. Turning the trigger on again or jobUpdate arms it later.
-			try {
-				await armCronJobsForCallerEnablementIds({
-					env: scope.env,
-					request: scope.request,
-					orgId: scope.savedPackage.userId,
-					enablementIds: cronEnablementIds,
-				})
-			} catch (error) {
-				console.error('credential mapping: arming cron jobs failed', {
-					enablementIds: cronEnablementIds,
-					error: error instanceof Error ? error.message : String(error),
-				})
-			}
-			await recordApprovals(scope, approvedEnablementIds)
+			await commitMappingWrite()
 			return
 		} catch (error) {
 			if (!(error instanceof EnablementInsertAdopted)) throw error

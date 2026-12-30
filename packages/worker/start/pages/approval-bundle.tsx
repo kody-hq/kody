@@ -28,6 +28,7 @@ import { permissionsMutationOptions } from '../permissions-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
 	approvalItemsAwaitingDecision,
+	approvalOverloadedMessage,
 	approvalItemsReadyToApprove,
 	approvalItemStatusLabel,
 	approveAllLabel,
@@ -352,6 +353,7 @@ export function ApprovalBundleRoute({
 			if (!response.ok) throw new Error(response.error)
 			let approved = 0
 			let failed = 0
+			let overloaded = false
 			const settled = new Set<string>()
 			for await (const event of response.events) {
 				if (!input.isCurrent()) continue
@@ -364,7 +366,10 @@ export function ApprovalBundleRoute({
 				settled.add(event.item)
 				const { result } = event
 				if (result.ok) approved += 1
-				else failed += 1
+				else {
+					failed += 1
+					overloaded ||= result.error === approvalOverloadedMessage
+				}
 				setBatchItems((previous) => {
 					const next = new Map(previous)
 					next.delete(event.item)
@@ -383,7 +388,7 @@ export function ApprovalBundleRoute({
 				}
 				setApproveAll({ approved, failed, total: input.queue.length })
 			}
-			return { approved, settled }
+			return { approved, settled, overloaded }
 		},
 	})
 	async function decide(
@@ -451,11 +456,12 @@ export function ApprovalBundleRoute({
 		})
 		const isCurrent = capture()
 		try {
-			const { approved, settled } = await approveAllMutation.mutateAsync({
-				path,
-				queue,
-				isCurrent,
-			})
+			const { approved, settled, overloaded } =
+				await approveAllMutation.mutateAsync({
+					path,
+					queue,
+					isCurrent,
+				})
 			if (!isCurrent()) return
 			const lost = queue.filter((item) => !settled.has(item.key))
 			if (lost.length > 0)
@@ -468,7 +474,11 @@ export function ApprovalBundleRoute({
 						)
 					return next
 				})
-			setSummary(approveAllSummary({ approved, total: queue.length }))
+			setSummary(
+				overloaded
+					? approvalOverloadedMessage
+					: approveAllSummary({ approved, total: queue.length }),
+			)
 		} catch (error) {
 			if (isCurrent())
 				setSummary(
