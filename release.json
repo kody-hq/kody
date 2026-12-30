@@ -1,12 +1,12 @@
 {
-	"commit": "2f961cab3385c22313f3b54a56992c4346f3b1c7",
-	"tree": "4d4a283ea8c06e3ebc38f7f389416fae544bde61",
-	"recordedAt": "2026-12-30T19:10:42.793Z",
-	"runId": "52819632005",
+	"commit": "45961b5753bd0cdeb1ac1082469aa08f82b3ca16",
+	"tree": "8887a28037d233f0eeabc2b8f28eca26cf2e16f3",
+	"recordedAt": "2026-12-30T19:21:16.125Z",
+	"runId": "52820431456",
 	"versions": {
 		"platform": "7ed2e193-916b-48b8-ad2d-aa9cc3befab6",
 		"runtime": "2912bca9-7841-470d-888b-e9c424112b13",
-		"origin": "f98ebc2d-dbfa-4238-b7c3-5bbc44b8a39a"
+		"origin": "9ba40607-648a-4214-a670-a620116fc4ac"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "d06531c06dad81105f2f1e22c5980bc1ca2d36df:0582-credit-ledger-legacy-debits.sql",
