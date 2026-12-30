@@ -38,6 +38,10 @@ plus CI `DR_LEDGER_WRITE_TOKEN` scoped to object writes in the DR backup bucket.
 Enable the production variable `DR_WORKER_LEDGER=true` only once the eight
 scripts and secret sync state exist.
 
+Rotate the verifier first, switch signing to `DR_LEDGER_KEY_NEXT`, then retire
+the old Worker key after the latest 32 objects pass the new-key-only check.
+Follow the [DR ledger key rotation runbook](./dr-ledger-key-rotation.md).
+
 Deploy writes signed records under `dr-worker-releases/v1/` before production
 changes and after the verified release including the front. A failed write fails
 Deploy. A failed optional front probe withholds compatibility proof. The

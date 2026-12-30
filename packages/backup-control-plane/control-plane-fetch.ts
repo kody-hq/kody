@@ -43,7 +43,11 @@ import {
 import { handleDrOpsMaintenanceRequest } from './dr-ops-maintenance.ts'
 import { enqueueWorkflow } from './workflow-trigger.ts'
 import { restoreRequest, restoreEndpoint } from './restore-client.ts'
-import { prepareRollback, executeRollback } from './worker-rollback.ts'
+import {
+	ledgerStatus,
+	prepareRollback,
+	executeRollback,
+} from './worker-rollback.ts'
 import { mediaType } from '@kody-internal/shared/media-type.ts'
 
 async function readForm(request: Request): Promise<URLSearchParams> {
@@ -94,6 +98,16 @@ async function handleAuthenticated(
 
 	if (request.method === 'GET' && path === '/') {
 		return htmlResponse(await renderDashboard(env))
+	}
+
+	if (request.method === 'GET' && path === '/ledger-status') {
+		const reader =
+			url.searchParams.get('only') === 'new'
+				? { ...env, DR_LEDGER_KEY: '' }
+				: env
+		return Response.json(await ledgerStatus(reader), {
+			headers: { 'cache-control': 'no-store' },
+		})
 	}
 
 	if (request.method === 'GET' && path === '/seal-status') {

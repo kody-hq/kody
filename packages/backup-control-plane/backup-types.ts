@@ -8,6 +8,7 @@ export type BackupEnvironment = {
 	CLOUDFLARE_API_TOKEN: string
 	DR_WORKER_TOKEN?: string
 	DR_LEDGER_KEY?: string
+	DR_LEDGER_KEY_NEXT?: string
 	PACKAGE_APP_ZONE_ID?: string
 	RESTORE_WORKER_ORIGIN?: string
 	RESTORE_SIGNING_KEY?: string

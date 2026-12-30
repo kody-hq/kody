@@ -81,7 +81,7 @@ async function record() {
 		console.log('pair=' + oldFront + ':' + currentRuntime)
 		return
 	}
-	const signingKey = required('DR_LEDGER_KEY')
+	const signingKey = process.env.DR_LEDGER_KEY_NEXT || required('DR_LEDGER_KEY')
 	const commit = required('DEPLOY_COMMIT_SHA')
 	let release: Release | undefined
 	if (phase === 'record') {
