@@ -520,10 +520,7 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 			props: {
 				...gatewayProps,
 				boundPackageId,
-				request: visit
-					? ((await this.createCallerContext(null, visitTicket)).request ??
-						null)
-					: null,
+				request: this.callerContextForVisit(null, visit).request ?? null,
 				credentialClientBinding: this.credentialBindingFor(visit),
 				changedIntrinsics: normalizeChangedIntrinsicNames(changedIntrinsics),
 			},
