@@ -54,6 +54,7 @@ function setConsumption(...rows: Array<ReturnType<typeof row>>) {
 
 function createKv() {
 	const store = new Map<string, string>()
+	const deletes: Array<string> = []
 	const puts: Array<{
 		key: string
 		value: string
@@ -62,6 +63,7 @@ function createKv() {
 	return {
 		store,
 		puts,
+		deletes,
 		kv: {
 			async get(key: string) {
 				return store.get(key) ?? null
@@ -75,6 +77,7 @@ function createKv() {
 				store.set(key, value)
 			},
 			async delete(key: string) {
+				deletes.push(key)
 				store.delete(key)
 			},
 		} as unknown as KVNamespace,
@@ -1010,4 +1013,32 @@ test('when every candidate fails, the entitlement warning sweep throws instead o
 	} finally {
 		warnSpy.mockRestore()
 	}
+})
+
+test("an org under its limits clears only today's daily claims", async () => {
+	const { kv, store, deletes } = createKv()
+	const env = createEnv({ users: [freeUser('user@example.com')], kv })
+	const daily = 'execute_unique_workers_per_day'
+	const midnight = new Date('2026-07-25T00:00:00.000Z')
+	const dailyKeys = (now: Date) => [
+		instanceKey('approaching', daily, now),
+		instanceKey('reached', daily, now),
+	]
+	const earlierKeys = [
+		...dailyKeys(new Date('2026-07-24T23:59:59.999Z')),
+		...dailyKeys(new Date('2026-07-23T12:00:00.000Z')),
+	]
+	for (const key of [...dailyKeys(midnight), ...earlierKeys]) {
+		store.set(key, 'claimed')
+	}
+
+	setConsumption(row(daily, 10, 250), row('saved_packages', 2, 10))
+	await sendAt(env, midnight.toISOString())
+
+	expect(deletes).toEqual([
+		...dailyKeys(midnight),
+		instanceKey('approaching', 'saved_packages'),
+		instanceKey('reached', 'saved_packages'),
+	])
+	expect([...store.keys()]).toEqual(earlierKeys)
 })
