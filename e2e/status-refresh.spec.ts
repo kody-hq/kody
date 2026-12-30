@@ -22,7 +22,16 @@ function publicStatus(recovered: boolean) {
 	return renderStatusPage({
 		generatedAt: '2026-09-22T12:20:00.000Z',
 		overallStatus: recovered ? 'operational' : 'down',
-		components: [],
+		components: [
+			{
+				id: 'jobs',
+				name: 'Jobs',
+				status: recovered ? 'operational' : 'down',
+				latencyMs: recovered ? 123 : null,
+				uptimePct: 99.98,
+				days: [],
+			},
+		],
 		openIncidents: recovered ? [] : [incident],
 		recentIncidents: recovered ? [incident] : [],
 		providerIncidents: null,
@@ -236,3 +245,44 @@ test('a failed manual refresh announces the error and keeps the last readable in
 	)
 	expect(requests).toEqual(['GET /'])
 })
+
+for (const width of [320, 390, 768, 1280]) {
+	test(`public status controls and service list stay put at ${width}px`, async ({
+		page,
+	}) => {
+		await page.setViewportSize({ width, height: 800 })
+		await serve(page, publicStatus(false), publicStatus(true))
+		const geometry = () =>
+			page.evaluate(() => {
+				return [
+					'[data-refresh-seconds]',
+					'.status-controls button',
+					'.section-title',
+					'.bars',
+				].map((selector) => {
+					const { x, y, width, height } = document
+						.querySelector(selector)!
+						.getBoundingClientRect()
+					return { x, y, width, height }
+				})
+			})
+		const before = await geometry()
+		const refresh = page.getByRole('link', { name: 'Refresh' })
+		await page.getByRole('button', { name: 'Pause updates' }).click()
+		expect(await geometry()).toEqual(before)
+		await refresh.click()
+		const notice = page.locator('[data-refresh-notice]')
+		await expect(notice).toHaveText('Refreshed. Updates paused.')
+		expect(await geometry()).toEqual(before)
+		await page.getByRole('button', { name: 'Resume updates' }).click()
+		await expect(notice).toHaveText('Refreshed.')
+		expect(await geometry()).toEqual(before)
+		await page.route('**/', (route) => route.abort())
+		await page.clock.fastForward(60_100)
+		await expect(notice).toContainText('Could not refresh.')
+		expect(await geometry()).toEqual(before)
+		expect(
+			await page.evaluate(() => document.documentElement.scrollWidth),
+		).toBeLessThanOrEqual(width)
+	})
+}
