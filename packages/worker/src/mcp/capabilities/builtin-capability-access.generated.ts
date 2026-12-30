@@ -2477,6 +2477,10 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		{ domain: 'orgs', readOnly: false, contextRuns: 'deny' },
 	],
 	[
+		'packageAppGuide',
+		{ domain: 'packages', readOnly: false, contextRuns: 'deny' },
+	],
+	[
 		'packageBranchList',
 		{ domain: 'packages', readOnly: true, contextRuns: 'allow' },
 	],

@@ -637,6 +637,7 @@ export const repoPublishSessionOutputSchema = z.discriminatedUnion('status', [
 		message: z.string(),
 		package_shaped: z.boolean().optional(),
 		notice: z.string().nullable().optional(),
+		app_guide: z.string().optional(),
 		app_access_approval_notice: z
 			.string()
 			.optional()
@@ -647,6 +648,7 @@ export const repoPublishSessionOutputSchema = z.discriminatedUnion('status', [
 	z
 		.object({
 			status: z.literal('held_for_approval'),
+			app_guide: z.string().optional(),
 			session_id: z.string(),
 			published_commit: z.null(),
 			...heldForApprovalStatusShape,

@@ -9,6 +9,13 @@ import ciOidc from '../../../../docs/guides/ci-oidc.md'
 import adminEvents from '../../../../docs/guides/admin-events.md'
 import agentWiki from '../../../../docs/guides/agent-wiki.md'
 import agentWikiBuild from '../../../../docs/guides/agent-wiki-build.md'
+import agentWikiBuildingAppsCopyAndComponents from '../../../../docs/guides/agent-wiki-building-apps-copy-and-components.md'
+import agentWikiBuildingAppsData from '../../../../docs/guides/agent-wiki-building-apps-data.md'
+import agentWikiBuildingAppsInterface from '../../../../docs/guides/agent-wiki-building-apps-interface.md'
+import agentWikiBuildingAppsJudgment from '../../../../docs/guides/agent-wiki-building-apps-judgment.md'
+import agentWikiBuildingAppsReliability from '../../../../docs/guides/agent-wiki-building-apps-reliability.md'
+import agentWikiBuildingAppsVisualDesign from '../../../../docs/guides/agent-wiki-building-apps-visual-design.md'
+import agentWikiBuildingApps from '../../../../docs/guides/agent-wiki-building-apps.md'
 import agentWikiChat from '../../../../docs/guides/agent-wiki-chat.md'
 import agentWikiPackageAudit from '../../../../docs/guides/agent-wiki-package-audit.md'
 import agentWikiRepository from '../../../../docs/guides/agent-wiki-repository.md'
@@ -107,6 +114,28 @@ const guideSources: Array<{ slug: string; raw: string }> = [
 	{ slug: 'connect-your-agent', raw: connectYourAgent },
 	{ slug: 'agent-wiki', raw: agentWiki },
 	{ slug: 'agent-wiki-build', raw: agentWikiBuild },
+	{
+		slug: 'agent-wiki-building-apps-copy-and-components',
+		raw: agentWikiBuildingAppsCopyAndComponents,
+	},
+	{ slug: 'agent-wiki-building-apps-data', raw: agentWikiBuildingAppsData },
+	{
+		slug: 'agent-wiki-building-apps-interface',
+		raw: agentWikiBuildingAppsInterface,
+	},
+	{
+		slug: 'agent-wiki-building-apps-judgment',
+		raw: agentWikiBuildingAppsJudgment,
+	},
+	{
+		slug: 'agent-wiki-building-apps-reliability',
+		raw: agentWikiBuildingAppsReliability,
+	},
+	{
+		slug: 'agent-wiki-building-apps-visual-design',
+		raw: agentWikiBuildingAppsVisualDesign,
+	},
+	{ slug: 'agent-wiki-building-apps', raw: agentWikiBuildingApps },
 	{ slug: 'agent-wiki-chat', raw: agentWikiChat },
 	{ slug: 'agent-wiki-package-audit', raw: agentWikiPackageAudit },
 	{ slug: 'agent-wiki-repository', raw: agentWikiRepository },

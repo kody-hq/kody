@@ -549,7 +549,8 @@ ${orgBlock}
              Playwright, axe-core, and Lighthouse into the Kody cache
              (\`KODY_CACHE_DIR\`) and Chromium into the Playwright
              browsers folder, and reuses them after that. Run it
-             during development and fix what it shows.
+             during development. See guide:agent_wiki_building_apps.
+             Resolve report failures, investigate checks that couldn't run, and use judgment on advisory suggestions.
 
   kody app fetch
              Call a hosted package app you can run, as you: one HTTP request

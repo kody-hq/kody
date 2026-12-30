@@ -50,8 +50,10 @@ week. Do only the one they choose.
 5. **Run from Slack or Raycast.** Mint an inbound webhook and send one JSON
    POST. Calling Slack itself is a [different setup](./providers/slack.md).
 6. **Make a small app.** Ask who it serves and what it does. Follow
-   [Making great apps](./making-great-apps.md); fork `@kody/app-starter`, change
-   one page, run `kody app check` if available, then publish.
+   [Making great apps](./making-great-apps.md) and
+   [Build a well-made Kody app](/docs/agent-wiki-building-apps); fork
+   `@kody/app-starter`, change one page, run `kody app check` if available, then
+   publish.
 7. **Something else.** Ask what they want, then use the smallest fit: memory, a
    one-off call, a [community fork or new package](./package-lifecycle.md).
 

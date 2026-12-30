@@ -16,6 +16,7 @@ import { getPackageCapability } from './get-package.ts'
 import { listPackagesCapability } from './list-packages.ts'
 import { listPackageSubscriptionsCapability } from './list-package-subscriptions.ts'
 import { appFetchCapability } from './app-fetch.ts'
+import { packageAppGuideCapability } from './package-app-guide.ts'
 import { appListCapability } from './app-list.ts'
 import { appOpenLinkCapability } from './app-open-link.ts'
 import {
@@ -80,6 +81,7 @@ export const packagesDomain = defineDomain({
 		listPackageSubscriptionsCapability,
 		appFetchCapability,
 		appListCapability,
+		packageAppGuideCapability,
 		appOpenLinkCapability,
 		packageSubscriptionDispatchCapability,
 		packageUpdateCapability,
