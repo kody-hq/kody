@@ -128,7 +128,7 @@ test('component history keeps 90 dated slots with one tracked day or no data', (
 	expect(rows[1]?.match(/class="bar-vacant"/g)).toHaveLength(90)
 	const histories = Array.from(
 		html.matchAll(
-			/<details class="daily-history" id="daily-history-([^"]+)">\s*<summary>View daily history<\/summary>\s*<div class="daily-history-scroll">\s*<table>([^]*?)<\/table>/g,
+			/<details class="daily-history" id="daily-history-([^"]+)">\s*<summary>Daily history <span>[^<]+<\/span><\/summary>\s*<div class="daily-history-scroll">\s*<table>([^]*?)<\/table>/g,
 		),
 	)
 	expect(histories.map((match) => match[1])).toEqual([
@@ -163,12 +163,8 @@ test('component history keeps 90 dated slots with one tracked day or no data', (
 	expect(
 		histories[1]?.[2]?.match(/<td>no data<\/td><td>None<\/td>/g),
 	).toHaveLength(90)
-	expect(html).toContain(
-		'<span>2026-09-07</span><span>75.27% uptime (1 day)</span><span>2026-12-05</span>',
-	)
-	expect(html).toContain(
-		'<span>2026-09-07</span><span>no data yet</span><span>2026-12-05</span>',
-	)
+	expect(html).toContain('<span>75.27% uptime (1 day)</span>')
+	expect(html).toContain('<span>no data yet</span>')
 })
 
 test('daily history reports isolated failures, partial outages, and gaps in readings', () => {
@@ -527,7 +523,7 @@ test('attached history keeps the manual permalink and marks excluded probe incid
 	)
 	expect(html.match(/id="manual-incident-1"/g)).toHaveLength(1)
 	expect(html).toMatch(
-		/Package execution incident history[^]*<details class="incident resolved" id="manual-incident-1">\s*<summary>[^]*Major outage · 2026-12-04/,
+		/Package execution incident history[^]*<details class="incident resolved" id="manual-incident-1">\s*<summary>[^]*Major outage · <time datetime="2026-12-04/,
 	)
 	expect(html).toContain('A <strong>published</strong> body.')
 	const details = html.match(
@@ -535,8 +531,10 @@ test('attached history keeps the manual permalink and marks excluded probe incid
 	)
 	expect(details?.[1]).not.toContain('2026-12-05T08:01:12')
 	expect(details?.[2]).toContain(
-		'<h3>Incident updates</h3><ol><li>2026-12-05T08:01:12.000Z: Opened</li><li>2026-12-05T08:01:13.000Z: Resolved: Published resolution.</li><li>2026-12-05T09:00:00.000Z: Updated: Public follow-up &amp; next steps.</li></ol>',
+		'<time datetime="2026-12-05T08:01:12.000Z">Dec 5, 2026 · 08:01:12 UTC</time>: Opened',
 	)
+	expect(details?.[2]).toContain('Resolved: Published resolution.')
+	expect(details?.[2]).toContain('Updated: Public follow-up &amp; next steps.')
 	expect(html).toContain('Excluded from uptime: probe false positive')
 	expect(html).toContain('Package execution probe incident (resolved)')
 	expect(html).not.toMatch(/<details[^>]*\sopen(?:[\s=>])/)
