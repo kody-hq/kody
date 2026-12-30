@@ -3258,6 +3258,7 @@ type AccountJobsAlarm = {
 }
 
 export type AccountJobsLoaderData = {
+	hourlyJobIds?: Array<string>
 	idleJobs?: Array<{
 		canManage: boolean
 		id: string
@@ -4210,6 +4211,7 @@ export type CreditBalances = {
 }
 
 export type AccountUsageLoaderData = AccountUsageStoryData & {
+	cronRunout?: true
 	allowanceAlert?: { percent: number; allowanceCents: number; cap?: true }
 	ok: true
 	plan: AdminPlanName

@@ -103,6 +103,7 @@ export type JobsStore = {
 		userId: string
 		jobId: string
 		claimToken: string
+		scheduledStart?: boolean
 		nowMs: number
 	}): Promise<boolean>
 	finalizeClaimedJob(input: {

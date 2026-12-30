@@ -1,3 +1,4 @@
+import { cronRunoutAlert } from '#worker/jobs/cron-credits.ts'
 import { readUsageCreditSummary } from '#worker/billing/tracked-usage.ts'
 import { parseStoredPlanName, parseStripePlanName } from '#universal/plans.ts'
 import {
@@ -199,6 +200,7 @@ export async function loadAccountUsageData(input: {
 		{ credits, story },
 		whereItWent,
 		creditSummary,
+		cronRunout,
 	] = await Promise.all([
 		input.includeLimits === false
 			? null
@@ -268,10 +270,11 @@ export async function loadAccountUsageData(input: {
 				return null
 			},
 		),
+		cronRunoutAlert(input.env, usageUserId, now, 'usage'),
 	])
-
 	return {
 		ok: true,
+		...(cronRunout ? { cronRunout: true as const } : {}),
 		plan: entitlement.plan,
 		manualPlan,
 		stripePlan,

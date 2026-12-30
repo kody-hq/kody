@@ -116,6 +116,7 @@ import {
 	resolveScheduledJobRunRequestForOwner,
 	TransientJobExecutionError,
 } from './execution-safety.ts'
+import { readCronFunding, throttleNextRun } from './cron-credits.ts'
 import {
 	computeNextRunAt,
 	computeNextRunAtAfterOccurrence,
@@ -2206,6 +2207,7 @@ async function runDueJobsForUserUnderLease(
 					jobOutcomes: [] satisfies Array<SchedulerJobOutcomeLog>,
 				}
 			}
+			const funding = await readCronFunding(input.env, input.userId, now)
 			let claimedJobCount = 0
 			let successCount = 0
 			let errorCount = 0
@@ -2229,6 +2231,40 @@ async function runDueJobsForUserUnderLease(
 				if (row.owner_transfer_id !== handoff) continue
 				claimedJobCount += 1
 				try {
+					if (funding) {
+						const store = jobsData(input.env)
+						const nextRunAt = funding.hourly && throttleNextRun(row, claimNow)
+						if (nextRunAt) {
+							const settled = await store.finalizeClaimedJob({
+								userId: input.userId,
+								job: {
+									...row.record,
+									nextRunAt,
+									updatedAt: claimNow.toISOString(),
+								},
+								scheduledFor: row.claimed_scheduled_for,
+								claimToken,
+								preserveLastRun: true,
+							})
+							if (settled)
+								console.info('cron-credit-throttled', {
+									orgId: input.userId,
+									jobId: row.id,
+								})
+							continue
+						}
+						// Stamp under the same claim token before dispatch, including deferred runs.
+						if (
+							!(await store.renewClaimedJob({
+								userId: input.userId,
+								jobId: row.id,
+								claimToken,
+								nowMs: claimNow.getTime(),
+								scheduledStart: true,
+							}))
+						)
+							continue
+					}
 					const claimed = await executeClaimedScheduledJob({
 						env: input.env,
 						row,

@@ -179,6 +179,7 @@ export function AccountJobsPage({
 		onSettled: (_data, _error, input, submitted) =>
 			submitted ? reconcile(input, submitted) : undefined,
 	})
+	const hourly = new Set(payload.hourlyJobIds)
 	const idleJobs = payload.idleJobs ?? []
 	const paused = new Set(
 		idleJobs.filter((job) => job.pausedAt).map((job) => job.id),
@@ -330,6 +331,24 @@ export function AccountJobsPage({
 				</>
 			)}
 
+			{payload.jobs.some(
+				(job) =>
+					hourly.has(job.id) &&
+					!job.expired &&
+					!paused.has(job.packageId) &&
+					!isDetail,
+			) ||
+			(isDetail &&
+				detail &&
+				hourly.has(detail.id) &&
+				!detail.expired &&
+				!paused.has(detail.packageId)) ? (
+				<Alert tone="info">
+					Jobs marked hourly are limited to one run per hour while the credit
+					balance is zero and auto-refill is off. Their original schedules
+					resume automatically when credits return.
+				</Alert>
+			) : null}
 			{orgSlug &&
 				idleJobs
 					.filter((job) => !isDetail || detail?.packageId === job.id)
@@ -384,6 +403,7 @@ export function AccountJobsPage({
 			{isDetail ? (
 				detail ? (
 					renderAccountJobDetail({
+						hourlyLimited: hourly.has(detail.id) && !detail.expired,
 						pausedForInactivity:
 							paused.has(detail.packageId) &&
 							detail.enabled &&
@@ -492,7 +512,9 @@ export function AccountJobsPage({
 								!item.killSwitchEnabled &&
 								!item.expired
 									? 'Paused for inactivity'
-									: statusLabel(item)
+									: hourly.has(item.id) && !item.expired
+										? 'Hourly limit'
+										: statusLabel(item)
 							return {
 								id: item.id,
 								href: isMutating

@@ -288,3 +288,43 @@ export function toJobView(job: JobRecord): JobView {
 		}),
 	}
 }
+
+// Count upcoming slots without sampling across quiet periods in a cron.
+// For dense schedules, extrapolate only after a full day of minute slots.
+export function projectedJobRuns(
+	job: Pick<JobRecord, 'schedule' | 'timezone' | 'expiresAt' | 'nextRunAt'>,
+	from: number,
+	until: number,
+	hourly: boolean,
+) {
+	const end = Math.min(
+		until,
+		job.expiresAt ? Date.parse(job.expiresAt) : Infinity,
+	)
+	let slot = Date.parse(job.nextRunAt)
+	if (!Number.isFinite(slot) || slot >= end || end <= from) return 0
+	const hour = 3_600_000
+	if (job.schedule.type === 'interval') {
+		const interval = parseIntervalEvery(job.schedule.every).everyMs
+		if (slot < from) slot += Math.ceil((from - slot) / interval) * interval
+		const period = hourly ? Math.ceil(hour / interval) * interval : interval
+		return Math.max(0, Math.ceil((end - slot) / period))
+	}
+	const cron = new Cron(job.schedule.expression, {
+		paused: true,
+		timezone: job.timezone,
+	})
+	if (slot < from)
+		slot = cron.nextRun(new Date(from - 1))?.getTime() ?? Infinity
+	const first = slot
+	let count = 0
+	while (slot < end) {
+		count++
+		slot =
+			cron.nextRun(new Date(slot + (hourly ? hour - 1 : 0)))?.getTime() ??
+			Infinity
+		if (count === 1440 && slot < end)
+			return Math.ceil((count * (end - first)) / (slot - first))
+	}
+	return count
+}
