@@ -255,10 +255,10 @@ export async function ensureOrgLimitOverridesTestTable(db: D1Database) {
 
 /**
  * Mirrors `credit_wallets` from `0069-prepaid-credits.sql`. Created with
- * `users` because entitlement resolution reads the wallet balance for any
- * account on the purchasable Pro (including gift and referral overlays).
+ * `users` because the owner entitlement query joins the wallet on every
+ * plan. Only eligible plans get a wallet state.
  */
-async function ensureCreditWalletsTestTable(db: D1Database) {
+export async function ensureCreditWalletsTestTable(db: D1Database) {
 	// Admission includes current-month Pro overages from the ledger.
 	await db
 		.prepare(

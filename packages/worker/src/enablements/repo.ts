@@ -5,11 +5,10 @@ import {
 	readStoredOrgPermissions,
 	type OrgPermission,
 } from '@kody-internal/shared/org-permissions.ts'
-import { chunkArray } from '@kody-internal/shared/chunk.ts'
+import { isMissingRbacTableError } from '#worker/identity/permissions-db.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
-	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	canonicalizeEnablementSender,
@@ -706,36 +705,37 @@ export async function areCronEnablementsOff(input: {
 }
 
 /**
- * Orgs and packages, in any org, with a live subscription enablement of
- * `topic` turned on by one of `enablerUserIds`. Admin events find their
- * targets this way: by who turned the subscription on, not by which org owns
- * the package. The run gate still checks each enabler's access per event.
+ * Start with the topic's live enablements, then check current admin status.
+ * SQLite can otherwise scan every user to find admins, even for a topic with
+ * no subscriptions. CROSS JOIN fixes the order of the indexed lookups.
+ * The run gate still checks each enabler's org and package access.
  */
-export async function listLiveSubscriptionTargetsForEnablers(input: {
+export async function listAdminSubscriptionTargets(input: {
 	db: D1Database
 	topic: string
-	enablerUserIds: ReadonlyArray<string>
-}): Promise<Array<{ orgId: OwnerId; packageId: string }>> {
-	const enablerUserIds = [...new Set(input.enablerUserIds)]
-	const targets = new Map<string, { orgId: OwnerId; packageId: string }>()
-	for (const idChunk of chunkArray(enablerUserIds, 90)) {
-		const placeholders = idChunk.map(() => '?').join(', ')
+}) {
+	try {
 		const result = await input.db
 			.prepare(
-				`SELECT DISTINCT org_id, package_id FROM enablements
-				 WHERE trigger_kind = 'subscription' AND trigger_name = ?
-				   AND state <> 'off' AND enabler_user_id IN (${placeholders})`,
+				`SELECT DISTINCT e.org_id, e.package_id, e.enabler_user_id
+				 FROM enablements e
+				 CROSS JOIN users u ON u.stable_user_id = e.enabler_user_id
+				 CROSS JOIN user_roles ur ON ur.user_id = u.id
+				 WHERE e.trigger_kind = 'subscription' AND e.trigger_name = ?
+				   AND e.state <> 'off'${andLiveDeletedAtSql('u')}
+				   AND ur.role_id = (SELECT id FROM roles WHERE name = 'admin')`,
 			)
-			.bind(input.topic, ...idChunk)
-			.all<{ org_id: string; package_id: string }>()
-		for (const row of result.results ?? []) {
-			targets.set(`${row.org_id}\u0000${row.package_id}`, {
-				orgId: ownerIdFromStored(row.org_id),
-				packageId: row.package_id,
-			})
-		}
+			.bind(input.topic)
+			.all<{ org_id: string; package_id: string; enabler_user_id: string }>()
+		return result.results.map((row) => ({
+			orgId: ownerIdFromStored(row.org_id),
+			packageId: row.package_id,
+			enablerUserId: row.enabler_user_id,
+		}))
+	} catch (error) {
+		if (isMissingRbacTableError(error)) return []
+		throw error
 	}
-	return [...targets.values()]
 }
 
 /** Every enablement in an org, including off ones, for listing and backfill. */

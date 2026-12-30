@@ -21,6 +21,7 @@ import type {
 	RunTerminalStatus,
 } from '#worker/run-records/types.ts'
 import {
+	PackageAppVisitTicketError,
 	settlePackageAppVisitWork,
 	withPackageAppVisitTicket,
 } from './package-app-visit-ticket.ts'
@@ -395,17 +396,21 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 			throw new Error('Package binding capability is invalid.')
 		}
 		if (state !== 'started' && state !== 'settled') return
-		const visit = await this.requireVisit(ticket, {
-			startWork: state === 'started',
-			skipAuthorize: state === 'settled',
-		})
-		if (visit && state === 'settled') {
-			const update = settlePackageAppVisitWork(this.env.APP_DB, visit.nonce, {
-				lazy: 'lazy' in visit && visit.lazy,
-				exp: visit.exp,
-			})
-			this.ctx.waitUntil(update)
-			await update
+		if (state === 'started') {
+			await this.requireVisit(ticket, { startWork: true })
+		} else {
+			const visit = this.visitTicketInput(ticket)
+			if (visit) {
+				const update = settlePackageAppVisitWork({ env: this.env, ...visit })
+				// Keep the release alive on client cancellation. A rejected ticket
+				// belongs to the caller and must not also fail background work.
+				this.ctx.waitUntil(
+					update.catch((error: unknown) => {
+						if (!(error instanceof PackageAppVisitTicketError)) throw error
+					}),
+				)
+				await update
+			}
 		}
 		return { ok: true }
 	}

@@ -583,81 +583,48 @@ export async function assertAccountWritableDb(
 	db: D1Database,
 	stableUserId: OwnerId,
 ) {
-	// `stableUserId` is an OwnerId: a personal org id, a team org id, or (legacy
-	// equal-id shape) a person id. Resolve the person by stable_user_id or
-	// personal_org_id, and the org by id (or the person's personal_org_id).
-	// Pre-Teams test DBs may lack `orgs`; treat that as no org row.
-	// Permanent: legacy equal-id orgs stay keyed at their stable user id indefinitely (ADR 0063).
-	const userStatement = db
+	// A plain SELECT keeps this live check eligible for API token preflight.
+	// COALESCE only considers the team when there is *no* person. A person
+	// tombstone yields 0, never NULL. Prefer a live match to a historical row.
+	// Permanent: equal-id owners retain their direct org (ADR 0063). Distinct
+	// person ids fall back to the personal org when the direct lookup misses.
+	type Fence = { account_writable: number | null }
+	const row = await db
 		.prepare(
-			`SELECT deleting_at, stable_user_id, personal_org_id
-			 FROM users
-			 WHERE (stable_user_id = ? OR personal_org_id = ?)
-			   ${andLiveDeletedAtSql()}`,
+			`SELECT COALESCE(
+				(SELECT u.deleted_at IS NULL AND u.deleting_at IS NULL
+				        AND direct.deleted_at IS NULL AND direct.deleting_at IS NULL
+				        AND personal.deleted_at IS NULL AND personal.deleting_at IS NULL
+				 FROM users u
+				 LEFT JOIN orgs direct ON direct.id = ?
+				 LEFT JOIN orgs personal ON direct.id IS NULL
+				   AND personal.id = COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id)
+				 WHERE u.stable_user_id = ? OR u.personal_org_id = ?
+				 ORDER BY u.deleted_at IS NOT NULL
+				 LIMIT 1),
+				(SELECT deleted_at IS NULL AND deleting_at IS NULL FROM orgs WHERE id = ?)
+			) AS account_writable`,
 		)
-		.bind(stableUserId, stableUserId)
-	const softDeletedPersonStatement = db
-		.prepare(
-			`SELECT 1 AS present
-			FROM users
-			WHERE (stable_user_id = ? OR personal_org_id = ?)
-			  AND deleted_at IS NOT NULL`,
-		)
-		.bind(stableUserId, stableUserId)
-	const orgStatement = db
-		.prepare(`SELECT deleting_at, deleted_at FROM orgs WHERE id = ?`)
-		.bind(stableUserId)
-
-	const [row, orgOutcome] = await Promise.all([
-		userStatement.first<{
-			deleting_at: string | null
-			stable_user_id: string
-			personal_org_id: string | null
-		}>(),
-		orgStatement
-			.first<{ deleting_at: string | null; deleted_at: string | null }>()
-			.then(
-				(org) => ({ org, orgsTableMissing: false }),
-				(error: unknown) => {
-					if (
-						error instanceof Error &&
-						/no such table:\s*orgs/i.test(error.message)
-					) {
-						return { org: null, orgsTableMissing: true }
-					}
-					throw error
-				},
-			),
-	])
-	let { org, orgsTableMissing } = orgOutcome
-
-	if (row) {
-		if (row.deleting_at) throw new AccountDeletionInProgressError()
-		const personalOrgId = row.personal_org_id?.trim() || row.stable_user_id
-		if (!org && personalOrgId !== stableUserId && !orgsTableMissing) {
-			org =
-				(await db
-					.prepare(`SELECT deleting_at, deleted_at FROM orgs WHERE id = ?`)
-					.bind(personalOrgId)
-					.first<{
-						deleting_at: string | null
-						deleted_at: string | null
-					}>()) ?? null
-		}
-		if (org && (org.deleted_at || org.deleting_at)) {
-			throw new AccountDeletionInProgressError()
-		}
-		return
-	}
-	// Soft-deleted persons still have a users row; do not treat them as team
-	// orgs via the live-org fallback below.
-	const softDeletedPerson = await softDeletedPersonStatement.first<{
-		present: number
-	}>()
-	if (softDeletedPerson) {
-		throw new AccountDeletionInProgressError()
-	}
-	if (orgsTableMissing || !org || org.deleted_at || org.deleting_at) {
+		.bind(stableUserId, stableUserId, stableUserId, stableUserId)
+		.first<Fence>()
+		.catch(async (error: unknown) => {
+			if (
+				error instanceof Error &&
+				/no such table:\s*orgs\b/i.test(error.message)
+			) {
+				// Pre-Teams databases have only the person fence.
+				return db
+					.prepare(
+						`SELECT deleting_at IS NULL AS account_writable
+						 FROM users WHERE (stable_user_id = ? OR personal_org_id = ?)
+						 ${andLiveDeletedAtSql()}`,
+					)
+					.bind(stableUserId, stableUserId)
+					.first<Fence>()
+			}
+			throw error
+		})
+	if (row?.account_writable !== 1) {
 		throw new AccountDeletionInProgressError()
 	}
 }

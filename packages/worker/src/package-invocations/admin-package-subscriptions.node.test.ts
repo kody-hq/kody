@@ -2,6 +2,7 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	buildPackageSubscriptionTopicMapKey,
@@ -37,8 +38,10 @@ vi.mock('#worker/repo/published-source.ts', () => ({
 	})),
 }))
 
-const { loadMatchingPackageSubscriptions } =
-	await import('./admin-package-subscriptions.ts')
+const {
+	dispatchAdminPackageSubscriptionEvent,
+	loadMatchingPackageSubscriptions,
+} = await import('./admin-package-subscriptions.ts')
 
 function createEntitySourcesTable(sqlite: DatabaseSync) {
 	sqlite.exec(`
@@ -241,4 +244,29 @@ test('missing source row yields a discovery error without filling the KV map', a
 	expect(sourceQueries).toEqual([
 		'SELECT * FROM entity_sources WHERE id IN (?, ?) AND deleted_at IS NULL',
 	])
+})
+
+test('admin dispatch checks the topic before looking up users, including when nobody subscribes', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	const queries: Array<string> = []
+	const db = createD1FromSqlite(sqlite, { queries })
+	const getParams = vi.fn(() => ({}))
+	const responses = await dispatchAdminPackageSubscriptionEvent({
+		env: { APP_DB: db, BUNDLE_ARTIFACTS_KV: createKv().kv },
+		baseUrl: 'https://example.com',
+		topic: 'ops.alert',
+		getParams,
+		source: 'test',
+		buildIdempotencyKey: () => 'unsubscribed',
+	})
+	expect(responses).toEqual([])
+	expect(getParams).not.toHaveBeenCalled()
+	expect(queries).toHaveLength(1)
+	const plan = sqlite
+		.prepare('EXPLAIN QUERY PLAN ' + queries[0])
+		.all('ops.alert')
+	const steps = plan.map((row) => String(row.detail))
+	expect(steps[0]).toContain('enablements_package_event_topic')
+	expect(steps.filter((step) => step.startsWith('SCAN '))).toEqual([])
 })

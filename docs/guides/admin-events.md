@@ -29,6 +29,7 @@ setup, see [Subscriptions and events](./package-subscriptions.md).
   [package-owner errors](https://kody.codes/docs/admin-events#fleet.package_owner_error_spike-admins),
   [users affected](https://kody.codes/docs/admin-events#fleet.users_affected.elevated-fleet.users_affected.resolved-admins),
   [entitlements](https://kody.codes/docs/admin-events#fleet.entitlement.crossed-admins),
+  [D1 overload and storage](https://kody.codes/docs/admin-events#ops.alert-admins),
   [D1 replicas](https://kody.codes/docs/admin-events#d1.replica_reads.alert-admins),
   [session analytics](https://kody.codes/docs/admin-events#session.stuck_pattern.crossed-session.category.merged-admins).
 - **Accounts and delivery:**
@@ -44,9 +45,15 @@ setup, see [Subscriptions and events](./package-subscriptions.md).
 
 The
 [dispatcher](../../packages/worker/src/package-invocations/admin-package-subscriptions.ts)
-checks the enabler's site-admin role at dispatch across orgs. Consent and D1
-replica topics also include active enablers in configured `FIRST_PARTY_ORG_IDS`,
-whether or not they hold the site-admin role. Runs use the enabler's live org
+checks the enabler's site-admin role at discovery, when preparing a run and
+before handing the payload to each execution context or cloud handler. The cloud
+check runs after waiting for an execution slot. A role can change while a device
+is disconnected, so admin-restricted events cannot wait in an offline execution
+queue. Use an online execution context or cloud execution for these handlers.
+
+Consent, D1 replica and `ops.alert` topics also reach active enablers in
+configured `FIRST_PARTY_ORG_IDS`. These trusted orgs use their normal routing
+and do not require the site-admin role. Every run checks the enabler's live org
 and package access. Enable only reviewed code.
 
 ## `email.system-message.received` (admins)
@@ -678,6 +685,30 @@ same source-bucket rules. The
 checks the exact fields: it sends aggregate counts, not individual login records
 or identifiers. Best-effort; no Queue or DLQ.
 
+## `ops.alert` (admins)
+
+Use `alert` to distinguish incident types. The
+[event](../../packages/worker/src/ops-alert.ts) includes `threshold`,
+`current_value`, `first_action`, `observed_at`, `details` and a `card`.
+Deduplicate on `card.idempotencyKey`. Skipped subscriptions and runs waiting for
+an offline device do not start a cooldown.
+
+- `app_db_primary_pressure` warns when the Worker cannot read overload logs and
+  APP_DB handles at least 4,200 primary batches in ten seconds, or at least
+  3,000 with five or more origin HTTP 503 responses in the same ten seconds.
+  `details.window_primary_batches` and `details.window_origin_503s` describe
+  that window. `details.peak_primary_batches` is the maximum across the
+  lookback. Kody sets these thresholds from observed traffic. Check Worker logs
+  to confirm the cause. The cooldown is one hour. Warnings share one card per
+  UTC day.
+- `d1_overload` reports at least five distinct production requests with D1
+  overloads in ten seconds. The observed peak is a lower bound from sampled
+  Worker logs. Use `details.window_start` to check primary and replica traffic.
+  The cooldown is one hour. Bursts share one card per UTC hour.
+- `app_db_storage` fires at 2 and 4 GB. `audit_db_storage` fires at 4, 6, 8 and
+  9 GB. Each database reports its highest crossed threshold, with a seven-day
+  cooldown per threshold. Check backup and restore readiness separately.
+
 ## `d1.replica_reads.alert` (admins)
 
 Use this topic to page operators when D1 replica reads trigger too many primary
@@ -704,7 +735,8 @@ sentence of read error).
 
 A sustained spike keeps one `incident_key` (`d1-replica-alert-<UTC date>-<hour>`
 of the first breach) until 30 quiet minutes pass, and re-sends at most once per
-60-minute KV cooldown. A failed dispatch does not start the cooldown.
+60-minute KV cooldown. A failed, skipped or queued-only dispatch leaves the
+cooldown unchanged.
 
 ### Event payload
 

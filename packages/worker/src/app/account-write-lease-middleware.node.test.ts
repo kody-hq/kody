@@ -33,8 +33,8 @@ test('authenticated delayed mutation holds web lease through handler completion'
 				bind() {
 					return {
 						async first() {
-							if (query.includes('deleting_at')) {
-								return { deleting_at: null }
+							if (query.includes('AS account_writable')) {
+								return { account_writable: 1 }
 							}
 							return null
 						},

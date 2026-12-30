@@ -127,15 +127,9 @@ function createIconEnv(db = {} as D1Database) {
 }
 
 function createCommunityIconDeletionRaceDbMock() {
-	let deleting = false
-	// After mirror retirement, the DO-authority path no longer calls DB batch for
-	// lease acquire/release. We simulate the account-deletion race by counting
-	// SELECT deleting_at queries. assertAccountWritableDb now issues two per
-	// gate (live users + personal-org row). Lease acquire uses the first pair;
-	// createCommunityIconDescriptor's post-R2 isServableIconCommit uses the
-	// second pair while still writable; cache.set's isServableIconCommit is
-	// the fifth query and must see deletion so the KV write is skipped.
-	let deletingAtSelectCount = 0
+	// Lease acquisition and the post-R2 check pass. Deletion starts before
+	// cache.set checks the account again, so the KV write must be skipped.
+	let accountChecks = 0
 	return {
 		prepare(query: string) {
 			const normalized = query.replace(/\s+/g, ' ').trim()
@@ -143,13 +137,8 @@ function createCommunityIconDeletionRaceDbMock() {
 				bind() {
 					return {
 						async first<T>() {
-							if (normalized.includes('SELECT deleting_at')) {
-								deletingAtSelectCount++
-								if (deletingAtSelectCount >= 5) deleting = true
-								return {
-									deleting_at: deleting ? 'now' : null,
-									deleted_at: null,
-								} as T
+							if (normalized.includes('AS account_writable')) {
+								return { account_writable: ++accountChecks < 3 ? 1 : 0 } as T
 							}
 							return null
 						},

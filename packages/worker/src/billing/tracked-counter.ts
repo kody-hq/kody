@@ -77,13 +77,15 @@ export function initializeTrackedUsage(sql: SqlStorage) {
 
 // Get the balance and posted amounts in the same read. Settlement may run
 // concurrently, but moves both sides of the reservation together.
+// Bind the same owner in the ledger sum and the outer query so SQLite
+// computes the sum once, even when several checkpoints match.
 async function funding(db: D1Database, org: string, month: string) {
 	const { results } = await db
 		.prepare(`
 		SELECT o.slug, s.started_at AS startedAt,
 			(SELECT COALESCE(-SUM(l.amount_micro_usd), 0)
 			 FROM credit_ledger_entries l
-			 WHERE l.user_id = o.id AND l.month = ?2 AND l.kind = 'debit'
+			 WHERE l.user_id = ?1 AND l.month = ?2 AND l.kind = 'debit'
 			   AND l.meter <> 'tracked_cost' AND l.amount_micro_usd < 0
 			   AND l.created_at >= ?2 || '-01') AS legacyDebitMicro,
 			CASE WHEN julianday(o.created_at) <= julianday(s.started_at)

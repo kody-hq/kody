@@ -191,6 +191,7 @@ export type SavedPackageModuleRunInput = {
 	workflowStepRunId?: string | null
 	/** Report, and optionally pin, the commit this run resolves. */
 	sourceRevision?: PackageSourceRevisionOptions | null
+	assertCanDispatch?: () => Promise<void>
 	disallowOfflineQueue?: boolean
 	pinnedSubscriptionCommit?: string
 }
@@ -476,6 +477,7 @@ export async function runSavedPackageModuleOnce(
 			{
 				executorTimeoutMs,
 				signal: input.signal,
+				assertCanDispatch: input.assertCanDispatch,
 				...(input.executionRouting || executionTarget
 					? {
 							resolveExecutionRouting: async () => {
@@ -692,13 +694,19 @@ export async function runSavedPackageModuleOnce(
 				: {}),
 		}
 	} catch (error) {
-		if (isAccountSuspendedError(error)) {
+		const forbidden = isAccountSuspendedError(error)
+			? error.code
+			: error instanceof McpCallerError &&
+				  error.code === 'subscription_access_revoked'
+				? error.code
+				: null
+		if (forbidden) {
 			return {
 				kind: 'failed',
 				response: buildJsonErrorResponse({
 					status: 403,
-					code: error.code,
-					message: error.message,
+					code: forbidden,
+					message: getErrorMessage(error),
 					idempotencyKey: input.idempotencyKey ?? undefined,
 				}),
 				logs: [],

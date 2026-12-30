@@ -1188,7 +1188,11 @@ function createEntitlementsDatabase(input: {
 												row.email === params[0] && input.userId === params[1],
 										)
 									: users.find((row) => row.email === params[0])
-								return (user ? { plan: user.plan } : null) as T | null
+								return (
+									user
+										? { plan: user.plan, seats: 1, overrides_json: '[]' }
+										: null
+								) as T | null
 							}
 							if (query.includes('SELECT first_saved_package_at FROM users')) {
 								return { first_saved_package_at: null } as T

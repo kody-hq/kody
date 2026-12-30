@@ -9,10 +9,11 @@ import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
  * run's request context.
  */
 import { DatabaseSync } from 'node:sqlite'
+import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type * as CloudflareWorkers from 'cloudflare:workers'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import {
-	ownerIdFromStored,
 	brandPersonKeyedOwner,
 	personIdFromStored,
 	type OwnerId,
@@ -29,7 +30,6 @@ import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
 import { dispatchInboundEmailSubscriptionEvents } from '#worker/email/package-subscriptions.ts'
 import { buildPackageJobId } from '#worker/jobs/package-job-id.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
-import { createOrganization } from '#worker/orgs/create-organization.ts'
 import type { PackageInvocationResponse } from '#worker/package-invocations/common.ts'
 import type * as IdempotentModuleInvocation from '#worker/package-invocations/idempotent-module-invocation.ts'
 import type * as ModuleArtifacts from '#worker/package-invocations/module-artifacts.ts'
@@ -43,7 +43,7 @@ import {
 	type RequestSource,
 } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
-import { consoleInfo } from '#worker/test-support/console-spies.ts'
+import { consoleInfo, consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	createAuditTestDb,
 	createTestOrgAuditWriter,
@@ -63,7 +63,13 @@ import {
 } from '#mcp/waiting/derive-waiting.ts'
 import { buildWaitingItems } from '#universal/waiting.ts'
 import type * as RunKodyRegistry from '#mcp/run-kody-registry.ts'
-import { insertAccount, now } from './enablement-leaks.test-support.ts'
+import {
+	createModuleArtifactFixture,
+	createTeam,
+	insertAccount,
+	now,
+	setSiteAdmin,
+} from './enablement-leaks.test-support.ts'
 import {
 	buildInsertEnablementStatement,
 	buildInsertWebhookEnablementStatement,
@@ -171,42 +177,7 @@ async function setup() {
 	)
 	const db = createD1FromSqlite(sqlite)
 	const auditDb = createAuditTestDb()
-	const ownerId = await insertAccount(db, {
-		email: 'owner@acme.example',
-		username: 'owner',
-	})
-	const beaId = await insertAccount(db, {
-		email: 'bea@acme.example',
-		username: 'bea',
-	})
-	const cyId = await insertAccount(db, {
-		email: 'cy@acme.example',
-		username: 'cy',
-	})
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
-			personId: ownerId,
-			audit: createTestOrgAuditWriter(),
-			slug: 'quillworks',
-			displayName: 'Acme',
-		},
-	)
-	if (!created.ok) throw new Error(created.error)
-	const teamOrg = await db
-		.prepare(`SELECT id FROM orgs WHERE slug = 'quillworks'`)
-		.first<{ id: string }>()
-	const orgId = ownerIdFromStored(teamOrg!.id)
-	for (const memberId of [beaId, cyId]) {
-		await db
-			.prepare(
-				`INSERT INTO org_memberships (org_id, user_id, role, created_at)
-				 VALUES (?, ?, 'member', ?)`,
-			)
-			.bind(orgId, memberId, now)
-			.run()
-	}
+	const { orgId, ownerId, beaId, cyId } = await createTeam(db)
 	await db
 		.prepare(
 			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
@@ -290,49 +261,7 @@ async function setup() {
 			},
 		}),
 	)
-	mocks.ensureModuleArtifact.mockImplementation(
-		async ({
-			savedPackage,
-		}: {
-			savedPackage: {
-				id: string
-				userId: string
-				kodyId: string
-				sourceId: string
-			}
-		}) => ({
-			artifact: {
-				version: 1,
-				kind: 'module',
-				artifactName: 'handler',
-				sourceId: savedPackage.sourceId,
-				publishedCommit: 'commit-1',
-				entryPoint: 'src/handler.ts',
-				mainModule: 'dist/handler.js',
-				modules: { 'dist/handler.js': 'export default () => null' },
-				dependencies: [],
-				packageContext: {
-					packageId: savedPackage.id,
-					kodyId: savedPackage.kodyId,
-					sourceId: savedPackage.sourceId,
-				},
-				createdAt: now,
-			},
-			source: {
-				id: savedPackage.sourceId,
-				user_id: savedPackage.userId,
-				entity_kind: 'package',
-				entity_id: savedPackage.id,
-				repo_id: `repo-${savedPackage.id}`,
-				published_commit: 'commit-1',
-				indexed_commit: null,
-				manifest_path: 'package.json',
-				source_root: '/',
-				created_at: now,
-				updated_at: now,
-			},
-		}),
-	)
+	mocks.ensureModuleArtifact.mockImplementation(createModuleArtifactFixture)
 
 	const runs: Array<SandboxRun> = []
 	const resolveTeamToken = (
@@ -1237,27 +1166,18 @@ test('an admin event reaches packages in any org a current admin turned it on in
 	t.setPackageCode(async () => {})
 	await t.enable('owner', 'subscription', eventTopic)
 	const beas = await t.enable('bea', 'subscription', eventTopic)
-	const setAdmin = async (person: 'bea', admin: boolean) => {
-		const userId = t.people[person].userId
-		await t.db
-			.prepare(
-				admin
-					? `INSERT OR IGNORE INTO user_roles (user_id, role_id)
-					   SELECT u.id, r.id FROM users u, roles r
-					   WHERE u.stable_user_id = ? AND r.name = 'admin'`
-					: `DELETE FROM user_roles
-					   WHERE user_id = (SELECT id FROM users WHERE stable_user_id = ?)
-					     AND role_id = (SELECT id FROM roles WHERE name = 'admin')`,
-			)
-			.bind(userId)
-			.run()
-	}
-	const dispatch = () =>
+	const dispatch = (
+		additionalOwnerIds?: Array<string>,
+		getParams: () => { thing: number } | Promise<{ thing: number }> = () => ({
+			thing: 1,
+		}),
+	) =>
 		dispatchAdminPackageSubscriptionEvent({
 			env: t.env,
 			baseUrl: 'https://kody.example',
 			topic: eventTopic,
-			getParams: () => ({ thing: 1 }),
+			additionalOwnerIds,
+			getParams,
 			source: 'test',
 			buildIdempotencyKey: (savedPackage) =>
 				`admin-${crypto.randomUUID()}:${savedPackage.id}`,
@@ -1265,20 +1185,60 @@ test('an admin event reaches packages in any org a current admin turned it on in
 
 	// Bea is an admin and a member of the team org (not her personal org):
 	// her enablement runs; the non-admin Owner's on the same package does not.
-	await setAdmin('bea', true)
+	await setSiteAdmin(t.db, t.people.bea.userId, true)
 	await dispatch()
 	expect(t.runs.map((run) => String(run.request?.actor?.userId))).toEqual([
 		String(t.people.bea.userId),
 	])
 
-	// Admin role revoked: nothing runs on the next event.
+	// Revoke the admin role between discovery and handoff. Nothing runs
+	// on this event or the next one, even though the subscription is on.
 	t.runs.splice(0)
-	await setAdmin('bea', false)
+	const revoked = await dispatch(undefined, async () => {
+		await setSiteAdmin(t.db, t.people.bea.userId, false)
+		return { thing: 1 }
+	})
+	expect(revoked).toMatchObject([
+		{ status: 202, body: { skipped: { reason: 'no_enablement_on' } } },
+	])
+	expect(t.runs).toEqual([])
 	await expect(dispatch()).resolves.toEqual([])
 	expect(t.runs).toEqual([])
 
+	// The role can also change after the initial run gate while the host
+	// waits for a free evaluation slot.
+	await setSiteAdmin(t.db, t.people.bea.userId, true)
+	consoleWarn.mockImplementation(() => {})
+	let checked = false
+	mocks.runBundledModuleWithRegistry.mockImplementationOnce(
+		async (_env, _caller, _bundle, _params, options) => {
+			await setSiteAdmin(t.db, t.people.bea.userId, false)
+			checked = true
+			await options.assertCanDispatch()
+			return { result: { ok: true }, logs: [] }
+		},
+	)
+	const [denied] = await dispatch()
+	expect(checked).toBe(true)
+	expect(denied?.status).toBe(403)
+	expect(denied?.body).toMatchObject({
+		error: {
+			code: 'subscription_access_revoked',
+			message: expect.stringContaining('current site admin'),
+		},
+	})
+	expect(t.runs).toEqual([])
+
+	// Trusted first-party owners receive the event through their own
+	// subscriptions even when no enabler holds a site admin role.
+	await dispatch([t.orgId])
+	expect(
+		t.runs.map((run) => String(run.request?.actor?.userId)).sort(),
+	).toEqual([t.people.owner.userId, t.people.bea.userId].map(String).sort())
+	t.runs.splice(0)
+
 	// Admin again but out of the org: the run gate pauses it and drops it.
-	await setAdmin('bea', true)
+	await setSiteAdmin(t.db, t.people.bea.userId, true)
 	await t.removeFromOrg('bea')
 	await dispatch()
 	expect(t.runs).toEqual([])
@@ -1287,6 +1247,41 @@ test('an admin event reaches packages in any org a current admin turned it on in
 		pause: { reason: 'org_access' },
 	})
 })
+
+test.each([true, false])(
+	'a revoked admin cannot hide a sibling authorization outage (revoked first: %s)',
+	async (revokedFirst) => {
+		const t = await setup()
+		for (const person of ['owner', 'bea'] as const) {
+			await t.enable(person, 'subscription', eventTopic)
+			await setSiteAdmin(t.db, t.people[person].userId, true)
+		}
+		consoleWarn.mockImplementation(() => {})
+		const revoked = new McpCallerError('Access revoked', {
+			code: 'subscription_access_revoked',
+		})
+		const unavailable = new AuthorizationUnavailableError()
+		for (const preExecutionOnly of [true, false]) {
+			mocks.runBundledModuleWithRegistry
+				.mockClear()
+				.mockRejectedValueOnce(revokedFirst ? revoked : unavailable)
+				.mockRejectedValueOnce(revokedFirst ? unavailable : revoked)
+			await expect(
+				dispatchAdminPackageSubscriptionEvent({
+					env: t.env,
+					baseUrl: 'https://kody.example',
+					topic: eventTopic,
+					getParams: () => ({ thing: 1 }),
+					source: 'test',
+					buildIdempotencyKey: () => crypto.randomUUID(),
+					retryInvocationInfrastructureFailures: true,
+					retryOnlyPreExecutionInfrastructureFailures: preExecutionOnly,
+				}),
+			).rejects.toMatchObject({ cause: { code: 'authorization_unavailable' } })
+			expect(mocks.runBundledModuleWithRegistry).toHaveBeenCalledTimes(2)
+		}
+	},
+)
 
 test("member email runs only that member's rule; unmatched mail runs nothing", async () => {
 	const t = await setup()
@@ -1842,14 +1837,7 @@ test('a member cannot make themselves Owner through a job or webhook in a packag
 test("an Owner's job, webhook, and email handler cannot change roles, and reach site-admin tools only as a site admin (#2393)", async () => {
 	const t = await setup()
 	consoleInfo.mockImplementation(() => {})
-	await t.db
-		.prepare(
-			`INSERT INTO user_roles (user_id, role_id)
-			 SELECT u.id, r.id FROM users u, roles r
-			 WHERE u.stable_user_id = ? AND r.name = 'admin'`,
-		)
-		.bind(t.people.owner.userId)
-		.run()
+	await setSiteAdmin(t.db, t.people.owner.userId, true)
 	const roleChange = (callerContext: McpCallerContext) =>
 		orgMemberUpdateCapability.handler(
 			{ username: 'bea', role: 'owner' },
