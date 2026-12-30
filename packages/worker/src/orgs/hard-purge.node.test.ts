@@ -1,8 +1,8 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createSuccessfulDeletionEnv } from '#worker/test-support/account-deletion.ts'
 import { purgePersistedMcpAgentSession } from '#mcp/session-registry.ts'
@@ -47,20 +47,6 @@ const {
 } = await import('./hard-purge.ts')
 const { listSoftDeletePurgeCandidates, pruneSoftDeleted } =
 	await import('./purge.ts')
-
-function createAuditDb() {
-	const auditSqlite = new DatabaseSync(':memory:')
-	auditSqlite.exec(
-		readFileSync(
-			new URL(
-				'../../audit-migrations/0002-org-audit-events.sql',
-				import.meta.url,
-			),
-			'utf8',
-		),
-	)
-	return createD1FromSqlite(auditSqlite)
-}
 
 function createKv() {
 	const store = new Map<string, string>()
@@ -171,7 +157,7 @@ test('hardPurgeOrg deletes org-owned children and the org graph from one invento
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const appDb = createD1FromSqlite(sqlite)
-	const auditDb = createAuditDb()
+	const auditDb = createAuditTestDb()
 	const orgId = ownerIdFromStored('org-hard-purge')
 	const ts = '2026-01-01T00:00:00.000Z'
 	await seedTeamOrgGraph({ appDb, orgId, ts })
@@ -341,7 +327,7 @@ test('hardPurgeOrg keeps a team org whose subscription cancel failed, and purges
 			.bind(orgId, ts, ts, ts)
 			.run()
 		const env = createSuccessfulDeletionEnv(appDb, {
-			AUDIT_DB: createAuditDb(),
+			AUDIT_DB: createAuditTestDb(),
 			STRIPE_SECRET_KEY: 'sk_test_secret',
 		})
 		await expect(hardPurgeOrg({ env, orgId })).rejects.toBeInstanceOf(
@@ -372,7 +358,7 @@ test('hardPurgeOrg removes team-org published_bundle_artifacts and their KV keys
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const appDb = createD1FromSqlite(sqlite)
-	const auditDb = createAuditDb()
+	const auditDb = createAuditTestDb()
 	const orgId = ownerIdFromStored('org-team-artifacts')
 	const ts = '2026-01-01T00:00:00.000Z'
 	await seedTeamOrgGraph({ appDb, orgId, ts })
@@ -520,7 +506,7 @@ test('hardPurgeOrg leaves a soft-deleted person personal org for the person purg
 			stripeCustomerId: 'cus_person',
 		})
 	const env = createSuccessfulDeletionEnv(appDb, {
-		AUDIT_DB: createAuditDb(),
+		AUDIT_DB: createAuditTestDb(),
 		BUNDLE_ARTIFACTS_KV: kv,
 	})
 
@@ -551,7 +537,7 @@ test('scheduled purge of a personal org and its person in one pass still cancels
 		const sqlite = new DatabaseSync(':memory:')
 		applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 		const appDb = createD1FromSqlite(sqlite)
-		const auditDb = createAuditDb()
+		const auditDb = createAuditTestDb()
 		const { personId, kvKey, store, kv } =
 			await seedSoftDeletedPersonWithPersonalOrg({
 				appDb,
@@ -626,7 +612,7 @@ test('hardPurgeOrg blocks when the personal-org person is still live', async () 
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const appDb = createD1FromSqlite(sqlite)
-	const auditDb = createAuditDb()
+	const auditDb = createAuditTestDb()
 	const personId = ownerIdFromStored('person-live-purge')
 	const ts = '2026-01-01T00:00:00.000Z'
 	await appDb
@@ -726,7 +712,7 @@ test('hardPurgeOrg sweeps team org-avatars from COMMUNITY_ASSETS', async () => {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const appDb = createD1FromSqlite(sqlite)
-	const auditDb = createAuditDb()
+	const auditDb = createAuditTestDb()
 	const orgId = ownerIdFromStored('org-avatar-purge')
 	const ts = '2026-01-01T00:00:00.000Z'
 	await seedTeamOrgGraph({ appDb, orgId, ts })
@@ -818,7 +804,7 @@ test('finishLegacyUserDeletion finishes a fenced pre-soft-delete deletion and to
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const appDb = createD1FromSqlite(sqlite)
-	const auditDb = createAuditDb()
+	const auditDb = createAuditTestDb()
 	const personId = ownerIdFromStored('person-legacy-finish')
 	const ts = '2026-08-20T00:00:00.000Z'
 	await seedLegacyFencedPerson({ appDb, personId, ts, deletingAt: ts })
@@ -908,7 +894,7 @@ test('finishLegacyUserDeletion leaves a failed personal org purge to the org lan
 	const ts = '2026-08-20T00:00:00.000Z'
 	await seedLegacyFencedPerson({ appDb, personId, ts, deletingAt: ts })
 	const env = createSuccessfulDeletionEnv(appDb, {
-		AUDIT_DB: createAuditDb(),
+		AUDIT_DB: createAuditTestDb(),
 	}) as unknown as Env
 
 	await expect(
@@ -951,7 +937,7 @@ test('finishLegacyUserDeletion refuses live and soft-deleted rows', async () => 
 			deletedAt: state === 'soft_deleted' ? ts : null,
 		})
 		const env = createSuccessfulDeletionEnv(appDb, {
-			AUDIT_DB: createAuditDb(),
+			AUDIT_DB: createAuditTestDb(),
 		}) as unknown as Env
 		await expect(
 			finishLegacyUserDeletion({ env, dbUserId: 7, stableUserId: personId }),
@@ -976,7 +962,7 @@ test('finishLegacyUserDeletion cleans up an orphaned package and source after th
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const appDb = createD1FromSqlite(sqlite)
-	const auditDb = createAuditDb()
+	const auditDb = createAuditTestDb()
 	const personId = ownerIdFromStored('person-legacy-orphan')
 	const ts = '2026-08-20T00:00:00.000Z'
 	await seedLegacyFencedPerson({ appDb, personId, ts, deletingAt: ts })
@@ -1083,7 +1069,7 @@ test('finishLegacyUserDeletion finishes when an MCP agent session DO was already
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const appDb = createD1FromSqlite(sqlite)
-	const auditDb = createAuditDb()
+	const auditDb = createAuditTestDb()
 	const personId = ownerIdFromStored('person-legacy-mcp-wiped')
 	const ts = '2026-08-20T00:00:00.000Z'
 	const wipedDoId = '00000000-0000-4000-8000-000000000001'

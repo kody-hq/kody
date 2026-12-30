@@ -64,10 +64,9 @@ function createFixture(seed: ReadonlyArray<SeedRow>) {
 						const bound = auditDb.prepare(query).bind(...params)
 						return {
 							run: () => {
+								if (!isRedaction(query)) return bound.run()
 								statements.push({ query, params })
-								return isRedaction(query)
-									? around(() => bound.run(), index++)
-									: bound.run()
+								return around(() => bound.run(), index++)
 							},
 						}
 					},

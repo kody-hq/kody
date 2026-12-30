@@ -1,6 +1,5 @@
 import type * as ScheduleUserLifecycleEventModule from '#worker/identity/schedule-user-lifecycle-event.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -17,6 +16,7 @@ import {
 	logAuditEventSpy,
 } from '#worker/test-support/audit-log-spy.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import {
@@ -48,20 +48,6 @@ vi.mock(
 
 const createdAt = '2026-01-03T00:00:00.000Z'
 
-function createAuditDb() {
-	const auditSqlite = new DatabaseSync(':memory:')
-	auditSqlite.exec(
-		readFileSync(
-			new URL(
-				'../../audit-migrations/0002-org-audit-events.sql',
-				import.meta.url,
-			),
-			'utf8',
-		),
-	)
-	return createD1FromSqlite(auditSqlite)
-}
-
 function createKv() {
 	const store = new Map<string, string>()
 	return {
@@ -81,7 +67,7 @@ function createEnv() {
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const appDb = createD1FromSqlite(sqlite)
 	const base = createSuccessfulDeletionEnv(appDb, {
-		AUDIT_DB: createAuditDb(),
+		AUDIT_DB: createAuditTestDb(),
 		BUNDLE_ARTIFACTS_KV: createKv(),
 	})
 	const jobs = base.JOBS as unknown as Record<string, unknown>

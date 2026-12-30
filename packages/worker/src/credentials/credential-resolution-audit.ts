@@ -5,7 +5,7 @@ import { auditDatabaseFromEnv } from '#worker/audit-log.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { IntegrationPackageAccessDeniedError } from '#worker/integrations/package-access.ts'
 import { McpServerPackageAccessDeniedError } from '#worker/mcp-client/package-access.ts'
-import { logOrgAuditEvent } from '#worker/orgs/org-audit.ts'
+import { logAutomaticOrgAuditEvent } from '#worker/log-lake/org-audit.ts'
 import { IntegrationHostNotAllowedError } from '#worker/integrations/integration-host-allowlist.ts'
 import { SecretHostNotApprovedError } from '#worker/secrets/errors.ts'
 import { PackageSecretAccessDeniedError } from '#worker/secrets/package-access.ts'
@@ -113,7 +113,7 @@ export function scheduleCredentialResolutionAudit(input: {
 	waitUntil(
 		(async () => {
 			if (!db) throw new Error('AUDIT_DB binding is not configured.')
-			await logOrgAuditEvent({
+			await logAutomaticOrgAuditEvent(input.env, {
 				db,
 				...event,
 				actorUserId: request?.actor?.userId ?? null,

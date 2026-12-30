@@ -1,7 +1,6 @@
 vi.unmock('#worker/audit-log.ts')
 
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -92,14 +91,10 @@ function createHarness() {
 	)
 	const db = createD1FromSqlite(sqlite)
 	const auditSqlite = new DatabaseSync(':memory:')
-	for (const file of ['0001-audit-events.sql', '0002-org-audit-events.sql']) {
-		auditSqlite.exec(
-			readFileSync(
-				new URL(`../../audit-migrations/${file}`, import.meta.url),
-				'utf8',
-			),
-		)
-	}
+	applyAllMigrations(
+		auditSqlite,
+		new URL('../../audit-migrations/', import.meta.url),
+	)
 	const kvStore = new Map<string, string>()
 	const env = {
 		...createSuccessfulDeletionEnv(db),
