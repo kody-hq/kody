@@ -496,7 +496,12 @@ function renderToken(
 				return (
 					<li key={index}>
 						{item.checked !== undefined ? (
-							<Checkbox disabled checked={item.checked} />
+							// Read-only task state, not an unavailable control: keep it at full strength.
+							<Checkbox
+								disabled
+								checked={item.checked}
+								style={{ opacity: 1 }}
+							/>
 						) : null}
 						{hasHtmlChild
 							? renderTokens(item.children, options)
