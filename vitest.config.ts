@@ -17,7 +17,7 @@ export default defineConfig({
 		onUnhandledError: ignoreVitestTeardownRpcError,
 		// Absolute, so a run started from a package directory still finds them.
 		projects: [
-			'./vitest.node.config.ts',
+			'./vitest.node-forks.config.ts',
 			'./vitest.node-threads.config.ts',
 			'./vitest.workers.config.ts',
 			'./vitest.workers-runtime.config.ts',

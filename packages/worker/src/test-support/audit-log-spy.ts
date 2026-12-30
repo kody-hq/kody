@@ -1,7 +1,7 @@
 import { vi } from 'vitest'
 import type * as AuditLog from '#worker/audit-log.ts'
 
-// This setup file (wired into the node-unit project in vitest.node.config.ts)
+// This setup file (wired into the node-unit project in vitest.node-forks.config.ts)
 // routes audit calls through a shared spy so tests can assert the events they
 // expect — and that none fire where they shouldn't — without writing to a
 // second database or leaking background work into the runner.
