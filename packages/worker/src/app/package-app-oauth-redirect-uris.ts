@@ -1,3 +1,4 @@
+import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { getAppBaseUrl, getPackageAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	listVerifiedAppCustomHostnamesForPackage,
@@ -55,11 +56,13 @@ function pushCallbackUrls(allowed: Array<string>, origin: string) {
 	}
 }
 
-export async function listAllowedPackageAppOauthRedirectUris(input: {
+type RedirectLookup = {
 	env: Env
 	client: PackageAppOauthClientId
 	requestUrl?: string | URL | null
-}): Promise<Array<string>> {
+}
+
+function platformCallbacks(input: RedirectLookup) {
 	const allowed: Array<string> = []
 	const packageAppOrigin = getPackageAppBaseUrl({ env: input.env })
 	if (packageAppOrigin) {
@@ -100,15 +103,28 @@ export async function listAllowedPackageAppOauthRedirectUris(input: {
 		}
 	}
 
+	return allowed
+}
+
+async function customCallbacks(input: RedirectLookup) {
+	const allowed: Array<string> = []
 	const lookup = {
 		db: input.env.APP_DB,
 		username: input.client.username,
 		kodyId: input.client.packageKodyId,
 		appId: input.client.appId,
 	}
+	// Retry only the failed SELECT, never its sibling or the authorization.
+	const retry = { maxAttempts: 2, jitter: true }
 	const [appMappings, orgMappings] = await Promise.all([
-		listVerifiedAppCustomHostnamesForPackage(lookup),
-		listVerifiedOrgCustomHostnamesForPackage(lookup),
+		runD1WithRetry(
+			() => listVerifiedAppCustomHostnamesForPackage(lookup),
+			retry,
+		),
+		runD1WithRetry(
+			() => listVerifiedOrgCustomHostnamesForPackage(lookup),
+			retry,
+		),
 	])
 	for (const mapping of [...appMappings, ...orgMappings]) {
 		pushCallbackUrls(allowed, `https://${mapping.hostname}`)
@@ -117,19 +133,23 @@ export async function listAllowedPackageAppOauthRedirectUris(input: {
 	return allowed
 }
 
-export async function isAllowedPackageAppOauthRedirectUri(input: {
-	env: Env
-	client: PackageAppOauthClientId
-	redirectUri: string
-	requestUrl?: string | URL | null
-}): Promise<boolean> {
+export async function listAllowedPackageAppOauthRedirectUris(
+	input: RedirectLookup,
+) {
+	return [...platformCallbacks(input), ...(await customCallbacks(input))]
+}
+
+export async function isAllowedPackageAppOauthRedirectUri(
+	input: RedirectLookup & {
+		redirectUri: string
+	},
+): Promise<boolean> {
 	const normalized = normalizePackageAppOauthCallbackUrl(input.redirectUri)
 	if (!normalized) return false
-	const allowed = await listAllowedPackageAppOauthRedirectUris({
-		env: input.env,
-		client: input.client,
-		requestUrl: input.requestUrl,
-	})
 	const candidate = normalized.toString().replace(/\/$/, '')
-	return allowed.some((entry) => entry.replace(/\/$/, '') === candidate)
+	const matches = (entry: string) => entry.replace(/\/$/, '') === candidate
+	return (
+		platformCallbacks(input).some(matches) ||
+		(await customCallbacks(input)).some(matches)
+	)
 }
