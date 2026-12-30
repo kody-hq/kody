@@ -899,7 +899,7 @@ test('Approve all runs separate packages in parallel, up to its concurrency', as
 	])
 })
 
-test('Approve all starts at most four packages at once', async () => {
+test('Approve all starts at most two packages at once', async () => {
 	const t = await setup()
 	const created = await createApprovalBundle({
 		viewer: t.viewerFor('bea'),
@@ -912,9 +912,7 @@ test('Approve all starts at most four packages at once', async () => {
 			fingerprint: 'reviewed',
 		})),
 	})
-	expect(events.slice(0, 5).map((event) => event.phase)).toEqual([
-		'approving',
-		'approving',
+	expect(events.slice(0, 3).map((event) => event.phase)).toEqual([
 		'approving',
 		'approving',
 		'done',
