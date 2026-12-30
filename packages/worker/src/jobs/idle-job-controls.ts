@@ -80,10 +80,11 @@ export function idleJobsAudit(
 	action: 'warned' | 'paused' | 'kept' | 'resumed',
 	jobs: number,
 	request?: RequestContext,
+	admin?: { userId: string; reason: string },
 ) {
 	const plan = planOrgAuditOutbox(
 		{
-			actorUserId: request?.actor?.userId ?? null,
+			actorUserId: admin?.userId ?? request?.actor?.userId ?? null,
 			actorUsername: null,
 			credentialKind: request?.credential.kind ?? null,
 			credentialId: null,
@@ -93,7 +94,7 @@ export function idleJobsAudit(
 			action: 'unused_jobs.' + action,
 			resourceType: 'package',
 			resourceId: packageId,
-			details: { jobs },
+			details: admin ? { jobs, reason: admin.reason } : { jobs },
 		},
 	)
 	return orgAuditOutboxInsertStatement(db, plan, { onlyIfChanged: true })

@@ -76,6 +76,7 @@ import { adminPackageCodemodScanCapability } from './admin-package-codemod-scan.
 import { adminPackagePlacementFailuresCapability } from './admin-package-placement-failures.ts'
 import { adminPackageArtifactEvidenceCapability } from './admin-package-artifact-evidence.ts'
 import { adminPackageJobAttributionRepairCapability } from './admin-package-job-attribution-repair.ts'
+import { adminPackageJobsPauseCapability } from './admin-package-jobs-pause.ts'
 import { adminPackageProvenanceCapability } from './admin-package-provenance.ts'
 import { adminPlatformExecutionCountsCapability } from './admin-platform-execution-counts.ts'
 import { adminPlatformHostedMcpListCapability } from './admin-platform-hosted-mcp-list.ts'
@@ -431,5 +432,6 @@ export const adminDomain = defineDomain({
 		adminPackageAppCustomHostnameRemoveCapability,
 		adminPreviewWorkerLogsQueryCapability,
 		adminPlatformExecutionCountsCapability,
+		adminPackageJobsPauseCapability,
 	],
 })
