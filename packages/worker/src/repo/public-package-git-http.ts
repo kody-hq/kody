@@ -1481,6 +1481,21 @@ async function resolveGitTargetWithAccess(input: {
 		throw error
 	}
 
+	const publishedCommit = access.publishedCommit ?? null
+	// A read's transfer check only reads D1, so it runs beside the mint. The
+	// push check below can write, so it stays after the mint.
+	const readTransferCheck =
+		access.resourceKind === 'package' && !input.needWrite
+			? hasUnreconciledTransfer(
+					input.env.APP_DB,
+					access.sourceId,
+					publishedCommit,
+				)
+			: null
+	// Awaited after the mint, outside its catch. This only keeps an early
+	// rejection from going unhandled, or a failed mint from leaving one behind.
+	readTransferCheck?.catch(() => {})
+
 	const artifactsScope = access.canWrite ? 'write' : 'read'
 	let token: Awaited<ReturnType<typeof repo.createToken>>
 	try {
@@ -1504,32 +1519,26 @@ async function resolveGitTargetWithAccess(input: {
 		}
 	}
 
-	const publishedCommit = access.publishedCommit ?? null
-	const unreconciled =
-		access.resourceKind === 'package' &&
-		(input.needWrite
-			? await hasTransferWriteBlock({
-					db: input.env.APP_DB,
-					sourceId: access.sourceId,
-					repoId: access.repoId,
-					publishedCommit,
-					async readHead() {
-						const head = await resolveArtifactDefaultBranchHead({
-							repo,
-							info,
-							token: token.plaintext,
-						})
-						return {
-							branch: head?.defaultBranch ?? '',
-							commit: head?.commit ?? null,
-						}
-					},
-				})
-			: await hasUnreconciledTransfer(
-					input.env.APP_DB,
-					access.sourceId,
-					publishedCommit,
-				))
+	const unreconciled = input.needWrite
+		? access.resourceKind === 'package' &&
+			(await hasTransferWriteBlock({
+				db: input.env.APP_DB,
+				sourceId: access.sourceId,
+				repoId: access.repoId,
+				publishedCommit,
+				async readHead() {
+					const head = await resolveArtifactDefaultBranchHead({
+						repo,
+						info,
+						token: token.plaintext,
+					})
+					return {
+						branch: head?.defaultBranch ?? '',
+						commit: head?.commit ?? null,
+					}
+				},
+			}))
+		: await readTransferCheck
 	if (unreconciled && input.needWrite) {
 		return { kind: 'forbidden', message: transferBranchLagMessage }
 	}

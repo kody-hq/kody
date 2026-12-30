@@ -2,6 +2,7 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { routes } from '#universal/routes.ts'
 import {
 	findPublicOwnerIdentityByHandle,
+	type PublicOwnerIdentity,
 	resolvePublicHandleForOwner,
 } from '#worker/identity/user-lookup.ts'
 import { normalizeUsername } from '#worker/identity/username.ts'
@@ -224,14 +225,19 @@ export async function resolveCommunityPackageUrl(input: {
 /**
  * Resolve `/@username/slug` to a saved package and optional community
  * listing. Used by the canonical package page so owners can open unpublished
- * packages at the same URL visitors use for listings.
+ * packages at the same URL visitors use for listings. A caller that already
+ * resolved the owner passes `owner` instead of `username`, so the handle is
+ * not looked up again.
  */
-export async function resolvePackagePageUrl(input: {
-	db: D1Database
-	username: string
-	kodyId: string
-}): Promise<PackagePageUrlTarget | null> {
-	const requestedUsername = input.username.trim()
+export async function resolvePackagePageUrl(
+	input: { db: D1Database; kodyId: string } & (
+		| { username: string; owner?: undefined }
+		| { owner: PublicOwnerIdentity; username?: undefined }
+	),
+): Promise<PackagePageUrlTarget | null> {
+	const requestedUsername = (
+		input.owner ? input.owner.handle : input.username
+	).trim()
 	const requestedSlug = input.kodyId.trim()
 	const username = normalizeUsername(requestedUsername)
 	const slug = normalizeSlug(requestedSlug)
@@ -240,10 +246,12 @@ export async function resolvePackagePageUrl(input: {
 	const moved = username !== requestedUsername || slug !== requestedSlug
 
 	{
-		const identity = await findPublicOwnerIdentityByHandle({
-			db: input.db,
-			handle: username,
-		})
+		const identity =
+			input.owner ??
+			(await findPublicOwnerIdentityByHandle({
+				db: input.db,
+				handle: username,
+			}))
 		if (identity) {
 			const ownerUserId = identity.ownerId
 			const { listingAtSlug, found } = await findListingAndSavedPackageForSlug({
