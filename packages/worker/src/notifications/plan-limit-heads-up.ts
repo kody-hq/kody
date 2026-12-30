@@ -10,10 +10,13 @@ export async function planLimitAgentHeadsUpEnabled(
 	input: { orgId: string; userId: string | null | undefined },
 ): Promise<boolean> {
 	if (!input.userId) return false
-	if (!(await loadOrgUsageWarningsEnabled(db, input.orgId))) return false
-	return isNotificationEnabled(db, {
-		userId: input.userId,
-		kind: 'plan_limits',
-		channel: 'agent',
-	})
+	const [orgEnabled, personEnabled] = await Promise.all([
+		loadOrgUsageWarningsEnabled(db, input.orgId),
+		isNotificationEnabled(db, {
+			userId: input.userId,
+			kind: 'plan_limits',
+			channel: 'agent',
+		}),
+	])
+	return orgEnabled && personEnabled
 }

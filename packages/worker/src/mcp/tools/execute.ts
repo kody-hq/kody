@@ -122,7 +122,10 @@ import {
 	shouldTipPreferLocalExecuteNudge,
 } from '#mcp/prefer-local-execute-nudge.ts'
 import { isPreRunUsageDenial } from '#worker/entitlements/errors.ts'
-import { readMonthlyComputeUsage } from '#worker/billing/compute-overage-usage.ts'
+import {
+	readMonthlyComputeUsage,
+	type MonthlyComputeUsage,
+} from '#worker/billing/compute-overage-usage.ts'
 import {
 	getCachedUserEntitlement,
 	readExecuteUniqueWorkerUsage,
@@ -611,6 +614,7 @@ async function runExecuteToolCallUnobserved(input: {
 	let transportSignal: ReturnType<typeof createDetachableAbortSignal> | null =
 		null
 	let claimedExecuteUsage: ClaimedExecuteUsage | null = null
+	let contextRunUsage: ReturnType<typeof readExecuteUsage> | null = null
 	let chargedWorkerUnits = Number(taskDispatch?.workerDayCreated ?? false)
 	let detachedWork: Promise<unknown> | null = null
 	const transportBudgetMs = input.transportBudgetMs
@@ -705,11 +709,10 @@ async function runExecuteToolCallUnobserved(input: {
 		}
 	}
 
-	async function attachExecuteUsage<
-		Response extends { structuredContent: Record<string, unknown> },
-	>(response: Response): Promise<Response> {
+	/** The caller's hosted allowance, or null when it is unknown. Never throws. */
+	async function readExecuteUsage() {
 		const ownerId = callerContext.request?.org.id ?? null
-		if (!callerContext.user?.userId || !ownerId) return response
+		if (!callerContext.user?.userId || !ownerId) return null
 		const now = new Date()
 		const usage =
 			claimedUsageForNow(claimedExecuteUsage, now) ??
@@ -723,13 +726,17 @@ async function runExecuteToolCallUnobserved(input: {
 				console.warn('execute-usage-read-failed', error)
 				return null
 			}))
+		return usage ? buildExecuteUsageReport(usage, now) : null
+	}
+
+	async function attachExecuteUsage<
+		Response extends { structuredContent: Record<string, unknown> },
+	>(response: Response): Promise<Response> {
+		const usage = await (contextRunUsage ?? readExecuteUsage())
 		if (!usage) return response
 		return {
 			...response,
-			structuredContent: {
-				...response.structuredContent,
-				usage: buildExecuteUsageReport(usage, now),
-			},
+			structuredContent: { ...response.structuredContent, usage },
 		}
 	}
 
@@ -1237,6 +1244,8 @@ async function runExecuteToolCallUnobserved(input: {
 			transportDetached = true
 			const timing = finishToolTiming(timingStart)
 			const ranOnContext = ranOnParts(routed.metadata)
+			// The run has ended, so its usage can be read beside the notices.
+			contextRunUsage = readExecuteUsage()
 			const notices = await executeContextNotices(
 				env,
 				callerContext,
@@ -1684,6 +1693,14 @@ async function runExecuteToolCallUnobserved(input: {
 					cloudPinNotices.push(chainSummary.cloudPinNotice)
 				}
 			}
+			// The notices below read the same rollup. Start it once, on first need.
+			let monthlyUsage: Promise<MonthlyComputeUsage> | null = null
+			const readMonthlyUsage: ReadMonthlyUsage = (ownerId, now) =>
+				(monthlyUsage ??= readMonthlyComputeUsage({
+					db: env.APP_DB,
+					stableUserId: ownerId,
+					month: preferLocalNudgeMonthKey(now),
+				}))
 			const rawFetchHostNudges = [
 				...cloudPinNotices,
 				...credentialCallMapWarnings,
@@ -1696,18 +1713,24 @@ async function runExecuteToolCallUnobserved(input: {
 					usedIntegrationAuthHelpers:
 						codeUsesIntegrationAuthHelpers(moduleCode),
 				})),
-				...(await resolvePreferLocalExecuteNudges({
-					agent: input.mcpAgent ?? agentlessNudgeState(),
-					env,
-					callerContext,
-					conversationId: resolvedConversationId,
-					claimed: claimedExecuteUsage,
-				})),
-				...(await resolveComputeIncludeHeadsUp({
-					env,
-					callerContext,
-					claimed: claimedExecuteUsage,
-				})),
+				...(
+					await Promise.all([
+						resolvePreferLocalExecuteNudges({
+							agent: input.mcpAgent ?? agentlessNudgeState(),
+							env,
+							callerContext,
+							conversationId: resolvedConversationId,
+							claimed: claimedExecuteUsage,
+							readMonthlyUsage,
+						}),
+						resolveComputeIncludeHeadsUp({
+							env,
+							callerContext,
+							claimed: claimedExecuteUsage,
+							readMonthlyUsage,
+						}),
+					])
+				).flat(),
 			]
 			const runId =
 				typeof result.runId === 'string'
@@ -2282,6 +2305,11 @@ async function resolveRawFetchHostNudges(input: {
 	return applied.nudges
 }
 
+type ReadMonthlyUsage = (
+	ownerId: string,
+	now: Date,
+) => Promise<MonthlyComputeUsage>
+
 /**
  * Monthly compute heads-up on a hosted execute that starts a new worker,
  * for an org with usage warnings enabled, a credit wallet, and at least
@@ -2291,6 +2319,7 @@ async function resolveComputeIncludeHeadsUp(input: {
 	env: Env
 	callerContext: ReturnType<McpRegistrationAgent['getCallerContext']>
 	claimed: ClaimedExecuteUsage | null
+	readMonthlyUsage: ReadMonthlyUsage
 }): Promise<Array<string>> {
 	if (dailyFreshWorkersFromClaim(input.claimed?.usage) === null) return []
 	const ownerId = input.callerContext.request?.org.id ?? null
@@ -2313,11 +2342,7 @@ async function resolveComputeIncludeHeadsUp(input: {
 				userId: ownerId,
 				email: entitlementEmailForOwner(input.callerContext, ownerId),
 			}),
-			readMonthlyComputeUsage({
-				db: input.env.APP_DB,
-				stableUserId: ownerId,
-				month: preferLocalNudgeMonthKey(now),
-			}),
+			input.readMonthlyUsage(ownerId, now),
 		])
 		const slug = input.callerContext.request?.org.slug
 		const usageUrl = new URL(
@@ -2347,6 +2372,7 @@ async function resolvePreferLocalExecuteNudges(input: {
 	callerContext: ReturnType<McpRegistrationAgent['getCallerContext']>
 	conversationId: string
 	claimed: ClaimedExecuteUsage | null
+	readMonthlyUsage: ReadMonthlyUsage
 }): Promise<Array<string>> {
 	if (isKnownWebOnlyMcpClient(input.callerContext.oauthClientId)) {
 		return []
@@ -2384,15 +2410,13 @@ async function resolvePreferLocalExecuteNudges(input: {
 	) {
 		try {
 			const now = input.claimed?.claimedAt ?? new Date()
-			const entitlement = await getCachedUserEntitlement(input.env.APP_DB, {
-				userId: ownerId,
-				email: entitlementEmailForOwner(input.callerContext, ownerId),
-			})
-			const usage = await readMonthlyComputeUsage({
-				db: input.env.APP_DB,
-				stableUserId: ownerId,
-				month: preferLocalNudgeMonthKey(now),
-			})
+			const [entitlement, usage] = await Promise.all([
+				getCachedUserEntitlement(input.env.APP_DB, {
+					userId: ownerId,
+					email: entitlementEmailForOwner(input.callerContext, ownerId),
+				}),
+				input.readMonthlyUsage(ownerId, now),
+			])
 			monthlyUniqueWorkerDays = usage.unique_worker_days
 			monthlyInclude = monthlyIncludeForPreferLocalNudge(entitlement, now)
 		} catch (error: unknown) {
