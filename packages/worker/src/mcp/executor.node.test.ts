@@ -1080,33 +1080,27 @@ test('createExecuteExecutor awaits a capped worker-day claim before load and ski
 	])
 	expect(usage.dataPoints[0]?.blobs?.[7]).toBe('miss')
 
-	const deniedLoader = createFakeWorkerLoader()
 	const denial = new Error('Plan limit reached')
-	await expect(
-		runExecutor({
-			env: createExecutorTestEnv(deniedLoader.loader, usage.bindings),
-			claimWorkerDay: async () => {
-				throw denial
-			},
-		}),
-	).rejects.toBe(denial)
-	expect(deniedLoader.ids).toEqual([])
-	const order: Array<string> = []
-	await expect(
-		runExecutor({
-			env: createExecutorTestEnv(deniedLoader.loader, usage.bindings),
-			assertCanDispatch: async () => {
-				order.push('authorized')
-			},
-			claimWorkerDay: async () => {
-				order.push('claim')
-				throw denial
-			},
-		}),
-	).rejects.toBe(denial)
-	expect(order).toEqual(['authorized', 'claim'])
-	expect(deniedLoader.ids).toEqual([])
-	expect(usage.dataPoints).toHaveLength(1)
+	for (const restricted of [false, true]) {
+		const deniedLoader = createFakeWorkerLoader()
+		const order: Array<string> = []
+		async function authorize() {
+			order.push('authorized')
+		}
+		await expect(
+			runExecutor({
+				env: createExecutorTestEnv(deniedLoader.loader, usage.bindings),
+				assertCanDispatch: restricted ? authorize : undefined,
+				claimWorkerDay: async () => {
+					order.push('claim')
+					throw denial
+				},
+			}),
+		).rejects.toBe(denial)
+		expect(order).toEqual(restricted ? ['authorized', 'claim'] : ['claim'])
+		expect(deniedLoader.ids).toEqual([])
+		expect(usage.dataPoints).toHaveLength(1)
+	}
 })
 
 test('a Kody harness change reloads the isolate but bills unchanged user code once', async () => {

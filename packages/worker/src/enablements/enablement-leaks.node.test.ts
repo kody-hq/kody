@@ -64,6 +64,7 @@ import {
 import { buildWaitingItems } from '#universal/waiting.ts'
 import type * as RunKodyRegistry from '#mcp/run-kody-registry.ts'
 import {
+	createModuleArtifactFixture,
 	createTeam,
 	insertAccount,
 	now,
@@ -260,49 +261,7 @@ async function setup() {
 			},
 		}),
 	)
-	mocks.ensureModuleArtifact.mockImplementation(
-		async ({
-			savedPackage,
-		}: {
-			savedPackage: {
-				id: string
-				userId: string
-				kodyId: string
-				sourceId: string
-			}
-		}) => ({
-			artifact: {
-				version: 1,
-				kind: 'module',
-				artifactName: 'handler',
-				sourceId: savedPackage.sourceId,
-				publishedCommit: 'commit-1',
-				entryPoint: 'src/handler.ts',
-				mainModule: 'dist/handler.js',
-				modules: { 'dist/handler.js': 'export default () => null' },
-				dependencies: [],
-				packageContext: {
-					packageId: savedPackage.id,
-					kodyId: savedPackage.kodyId,
-					sourceId: savedPackage.sourceId,
-				},
-				createdAt: now,
-			},
-			source: {
-				id: savedPackage.sourceId,
-				user_id: savedPackage.userId,
-				entity_kind: 'package',
-				entity_id: savedPackage.id,
-				repo_id: `repo-${savedPackage.id}`,
-				published_commit: 'commit-1',
-				indexed_commit: null,
-				manifest_path: 'package.json',
-				source_root: '/',
-				created_at: now,
-				updated_at: now,
-			},
-		}),
-	)
+	mocks.ensureModuleArtifact.mockImplementation(createModuleArtifactFixture)
 
 	const runs: Array<SandboxRun> = []
 	const resolveTeamToken = (
