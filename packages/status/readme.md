@@ -259,8 +259,45 @@ narrative, stored on `StatusStore`, and shown on the public page inside a
 `<details>` block so the incident list stays glanceable. `/status.json` includes
 `retrospective` on each incident (`null` when none is published).
 
-Publish or replace a writeup with a bearer POST to the status worker itself —
-not origin — so a down main worker cannot block it:
+Site admins and their authorized agents can publish or replace a resolved probe
+incident's retrospective in one audited call. Use the incident id from
+`recentIncidents` in `/status.json`. Review all text for public release first.
+
+```ts
+import { kody } from 'kody:runtime'
+
+export default () =>
+	kody.adminStatusIncident({
+		action: 'retrospective',
+		id: 10,
+		confirmPublic: true,
+		retrospective: {
+			whatHappened: 'Job processing paused.',
+			impact: 'Scheduled jobs ran late.',
+			timeline: [{ at: '2026-09-02T21:57:54Z', note: 'Processing paused.' }],
+			cause: 'The queue reached capacity.',
+			whatWeDid: 'Restored capacity.',
+			whatWeWillChange: 'Alert on queue depth.',
+		},
+	})
+```
+
+Each narrative field takes 1 to 2,000 characters. Include 1 to 24 timeline
+entries with nonempty `at` (up to 80 characters) and `note` (up to 500). Verify
+the returned `publishedAt` and the copy in `/status.json`. Publishing again
+replaces the writeup and stamps a new publication time.
+
+If the main origin is down, run `status-incident-retrospective.yml` from main
+with `incident_ids` (comma-separated), `retrospective_json` (the serialized
+retrospective object alone), and
+`confirm: publish status retrospective <incident_ids>`. For an existing
+committed payload, supply `retrospective_file` under
+`packages/status/retrospectives/` instead of `retrospective_json`. Both the
+admin call and inline workflow work without committing a file or deploying a
+change.
+
+The workflow posts directly to the status worker using the Actions secret.
+Operators with the bearer can also call this endpoint directly:
 
 ```bash
 curl -fsS -X POST \
@@ -273,14 +310,6 @@ curl -fsS -X POST \
 `STATUS_INCIDENT_EVENT_SECRET` is the same Worker secret already synced from
 GitHub Actions. When it is unset, the route returns 503. Open incidents return
 409; unknown ids return 404. There is no public unauthenticated write.
-
-The secret lives only in GitHub Actions, so the usual way to publish is the
-`📝 Status Incident Retrospective` workflow
-(`status-incident-retrospective.yml`) from main with `incident_ids`
-(comma-separated, for example `12,13,14,15,16`), `retrospective_file` (a
-committed file under `packages/status/retrospectives/`), and
-`confirm: publish status retrospective <incident_ids>`. Agents dispatch it
-through `@kentcdodds/github` as kody-bot.
 
 The 2026-09-02 Jobs incident payload lives at
 `packages/status/retrospectives/jobs-2026-09-02.json` (status incident id 10).
@@ -326,13 +355,9 @@ gets a public retrospective or is deleted.
 2. **Real user impact** means Workers errors, 5xx responses, or Sentry events
    above baseline during the window. That incident requires a retrospective,
    published within 3 business days of resolve:
-   - Write the payload at
-     `packages/status/retrospectives/<component>-<YYYY-MM-DD>.json` using the
-     existing fields (`whatHappened`, `impact`, `timeline`, `cause`,
-     `whatWeDid`, `whatWeWillChange`). `component` is the status component id
-     (for example `app_db`) and the date is the incident's start day in UTC.
-   - Commit the file, then publish it with the
-     `POST /__maintenance/incidents/:id/retrospective` command above.
+   - Review the narrative and timeline for public release.
+   - Publish with `adminStatusIncident` or the inline workflow above and verify
+     the resolved incident in `/status.json`.
 3. **Health-check-only** means the probe failed but none of those signals moved.
    Record the evidence (the query results and the likely cause) in the PR,
    issue, or thread that approved the cleanup, then remove the incident with

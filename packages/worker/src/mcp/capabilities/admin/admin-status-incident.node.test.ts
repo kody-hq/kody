@@ -183,3 +183,79 @@ test('does not follow status redirects or accept them as a successful list', asy
 	expect(fetcher).toHaveBeenCalledTimes(1)
 	expect(fetcher.mock.calls[0]?.[1]?.redirect).toBe('manual')
 })
+
+test('publishes reviewed retrospective copy for an existing probe incident', async () => {
+	const publishedAt = '2026-09-02T22:00:00.000Z'
+	const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+		Response.json({
+			ok: true,
+			incident: { id: 7, retrospective: { publishedAt } },
+		}),
+	)
+	vi.stubGlobal('fetch', fetcher)
+	const retrospective = {
+		whatHappened: 'Probes failed.',
+		impact: 'Requests timed out.',
+		timeline: [{ at: '21:00 UTC', note: 'Incident opened.' }],
+		cause: 'Overload.',
+		whatWeDid: 'Restored capacity.',
+		whatWeWillChange: 'Adjust alerts.',
+	}
+	const args = {
+		action: 'retrospective',
+		id: 7,
+		retrospective,
+		confirmPublic: true,
+	}
+	for (const invalid of [
+		{ ...args, confirmPublic: false },
+		{ ...args, id: undefined },
+		{ ...args, retrospective: undefined },
+		{ ...args, retrospective: { ...retrospective, timeline: [] } },
+		{ ...args, retrospective: { ...retrospective, cause: 'x'.repeat(2001) } },
+		{
+			...args,
+			retrospective: {
+				...retrospective,
+				timeline: [{ at: '21:00 UTC', note: '@private' }],
+			},
+		},
+	]) {
+		await expect(
+			adminStatusIncidentCapability.handler(invalid, ctx),
+		).rejects.toThrow(
+			/confirmPublic|incident id|body must|timeline|cause|private identifier/,
+		)
+	}
+	expect(fetcher).not.toHaveBeenCalled()
+	await expect(
+		adminStatusIncidentCapability.handler(args, ctx),
+	).resolves.toEqual({ incidents: [], publishedAt })
+	expect(fetcher).toHaveBeenCalledWith(
+		new URL(
+			'https://status.example.com/__maintenance/incidents/7/retrospective',
+		),
+		expect.objectContaining({
+			method: 'POST',
+			redirect: 'manual',
+			headers: expect.objectContaining({ Authorization: `Bearer ${secret}` }),
+		}),
+	)
+	expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toEqual(
+		retrospective,
+	)
+	for (const incident of [
+		{ id: 8, retrospective: { publishedAt } },
+		{ id: 7, retrospective: null },
+		{ id: 7, retrospective: { publishedAt: 'invalid' } },
+	]) {
+		fetcher.mockResolvedValueOnce(Response.json({ ok: true, incident }))
+		await expect(
+			adminStatusIncidentCapability.handler(args, ctx),
+		).rejects.toThrow('invalid response')
+	}
+	fetcher.mockResolvedValueOnce(new Response(null, { status: 409 }))
+	await expect(
+		adminStatusIncidentCapability.handler(args, ctx),
+	).rejects.toThrow('resolved')
+})

@@ -230,6 +230,12 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	credentials: keep(
 		'Never written directly: each identity row follows its secret, integration, MCP server, or vault row through database triggers when the transfer re-points that row.',
 	),
+	credential_provider_defaults: keep(
+		'Each member chooses defaults independently in the target org.',
+	),
+	package_credential_picks: keep(
+		'Changing package ownership clears remembered credentials through the package owner trigger.',
+	),
 	credential_mappings: keep(
 		'Mappings name source-org credentials and people; rows for moved packages stay behind unmatched and the target org maps its own.',
 	),
