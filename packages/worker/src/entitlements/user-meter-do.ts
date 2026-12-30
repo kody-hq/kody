@@ -1286,12 +1286,12 @@ class UserMeterBase extends DurableObject<Env> {
 	 * survives eviction and deploys.
 	 */
 	async admitWalletGuard(input: {
-		nowMs: number
+		nowMs?: number
 		checks: Array<WalletGuardCheck>
 		mode?: WalletGuardMode
 	}): Promise<WalletGuardAdmission> {
 		return this.ctx.storage.transactionSync(() =>
-			this.admitWalletGuardSync(input),
+			this.admitWalletGuardSync({ ...input, nowMs: input.nowMs ?? Date.now() }),
 		)
 	}
 
@@ -3072,7 +3072,7 @@ export type UserMeterRpc = DurableObjectPitrRpc & {
 	}) => Promise<UserMeterExecuteAdmissionResult>
 	/** Persisted denial-of-wallet guard admission across fixed windows. */
 	admitWalletGuard: (input: {
-		nowMs: number
+		nowMs?: number
 		checks: Array<WalletGuardCheck>
 		mode?: WalletGuardMode
 	}) => Promise<WalletGuardAdmission>

@@ -475,7 +475,7 @@ async function fetchThroughGateway(
 				userId: billedUserId,
 				email,
 				resource: 'outbound_fetches_per_day',
-				checkFetchBurst: (resolvedLimits, now) =>
+				checkFetchBurst: (resolvedLimits) =>
 					enforceWalletGuard({
 						env: input.env,
 						ownerId: billedUserId,
@@ -483,7 +483,6 @@ async function fetchThroughGateway(
 						actorUserId: null,
 						guard: 'outbound_fetch',
 						resolvedLimits,
-						now,
 					}),
 			})
 		}

@@ -516,11 +516,11 @@ export function createInMemoryUserMeterEnv() {
 				return result
 			},
 			async admitWalletGuard(input: {
-				nowMs: number
+				nowMs?: number
 				checks: Array<WalletGuardCheck>
 				mode?: WalletGuardMode
 			}) {
-				return admitWalletGuard(input)
+				return admitWalletGuard({ ...input, nowMs: input.nowMs ?? Date.now() })
 			},
 			async refund(input: {
 				resource: string

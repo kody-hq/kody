@@ -1927,7 +1927,7 @@ export async function assertWithinEntitlement(
 
 export type ConsumeDailyEntitlementInput = {
 	/** Fetch gateway admission shares this call's live plan and override read. */
-	checkFetchBurst?: (limits: PlanLimits, now: Date) => Promise<void>
+	checkFetchBurst?: (limits: PlanLimits) => Promise<void>
 	db: D1Database
 	/** Must expose `USER_METER` (sole daily counter authority). */
 	env: UserMeterEnv
@@ -1962,7 +1962,6 @@ export async function consumeDailyEntitlement(
 	) {
 		await input.checkFetchBurst(
 			resolveEntitlementLimits(window.entitlement, window.now),
-			window.now,
 		)
 	}
 	const consumeInput = {

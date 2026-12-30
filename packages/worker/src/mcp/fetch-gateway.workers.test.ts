@@ -87,10 +87,22 @@ test('gateway fetches consume the daily outbound-fetch entitlement and deny over
 	const stub = env.USER_METER.get(
 		env.USER_METER.idFromName(userMeterDurableObjectName(props.userId)),
 	)
-	await runInDurableObject(stub, async (_instance: UserMeter, state) => {
+	await runInDurableObject(stub, async (instance: UserMeter, state) => {
+		const bucket = 'org:outbound_fetches_per_minute'
+		const windowMs = 60_000
+		const currentMinute = Math.floor(Date.now() / windowMs) * windowMs
 		state.storage.sql.exec(
-			"UPDATE wallet_guard_windows SET count=1000 WHERE bucket='org:outbound_fetches_per_minute'",
+			'UPDATE wallet_guard_windows SET window_start = ?, count = 1000 WHERE bucket = ?',
+			currentMinute,
+			bucket,
 		)
+		// A fetch delayed in the previous minute reaches the meter with
+		// no client timestamp. It must respect the current full bucket.
+		expect(
+			await instance.admitWalletGuard({
+				checks: [{ bucket, windowMs, limit: 1000 }],
+			}),
+		).toMatchObject({ admitted: false, bucket })
 	})
 	await expect(
 		executeGatewayFetch({
