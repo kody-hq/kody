@@ -1,12 +1,12 @@
 {
-	"commit": "58e814fc100e53e1466bbbe8f22acca96896dc4d",
-	"tree": "64ac6aa7c6efd8d4dd42851888fdc56de10eb856",
-	"recordedAt": "2026-12-30T04:30:45.443Z",
-	"runId": "52678502050",
+	"commit": "f6fd8965da847fdf3863a5e834257814f211d1eb",
+	"tree": "5783d4657c39bfd1a84ee9437c3f42ff19e194fe",
+	"recordedAt": "2026-12-30T04:41:36.928Z",
+	"runId": "52679578437",
 	"versions": {
-		"platform": "fa929f35-2523-4a31-8a63-6dd825c3af72",
-		"runtime": "d9c160bd-bff9-460c-a311-cfffb8ac8714",
-		"origin": "729140e0-6dde-4385-80a9-3f3bfb439318"
+		"platform": "3ca0e334-7b6d-443d-ab96-239d952e6916",
+		"runtime": "ad00f95d-0c8a-4b59-9655-8459e62949a5",
+		"origin": "93bb5c8a-0a56-434e-b035-c7a4098832a5"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "8d67ea76c9e0ab02728521bd8eec30c10393e36a:0579-person-credential-preferences.sql",
