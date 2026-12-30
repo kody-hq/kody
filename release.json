@@ -1,15 +1,15 @@
 {
-	"commit": "0d131cc9cd0a2f9b72e8616d5e3a77a680d38c5a",
-	"tree": "5c574d7ea46e0fd60a3a2108455433d66b5c36c3",
-	"recordedAt": "2026-12-30T05:54:04.313Z",
-	"runId": "52689596578",
+	"commit": "c5dac909a109b68c83ca90cba2f827b9a8c010da",
+	"tree": "c04e9d4f4769cebbf6866fe89e223628666dbe9c",
+	"recordedAt": "2026-12-30T06:44:54.702Z",
+	"runId": "52696331790",
 	"versions": {
-		"platform": "348e1b41-fb00-41d7-a38c-aaff9145bb84",
-		"runtime": "3b88ba5a-0014-468b-aab0-0180df556ce5",
-		"origin": "886e1b6f-8750-4303-a81a-bfb547191269"
+		"platform": "083b8a96-e2f2-4551-9d1f-db7f32d9d556",
+		"runtime": "22f49105-f664-425a-b8ec-8a12b0cee281",
+		"origin": "d4e7ed4e-d63b-4be9-bc34-7bc77669c2e5"
 	},
 	"migrationHead": {
-		"packages/worker/migrations": "8d67ea76c9e0ab02728521bd8eec30c10393e36a:0579-person-credential-preferences.sql",
+		"packages/worker/migrations": "9795ff60b0aa93a2d87ae1df5163f0802e436d32:0580-tracked-usage-start.sql",
 		"packages/jobs-worker/migrations": "04255dae2991d3fe66efbfc28dee02effa32226b:0012-job-search-pages.sql",
 		"packages/worker/audit-migrations": "f4194daee2da5cf51167ed474a439bf8c465042e:0005-seat-quantity-synced-time.sql"
 	}
