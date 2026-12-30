@@ -903,3 +903,29 @@ test('Mac login loads one hidden window and limits badge updates to its main fra
 	window.webContents.emit('render-process-gone')
 	assert.equal(f.app.count, 0)
 })
+
+test('Open in Kody routes a browser link before and after startup', async () => {
+	const f = fixture()
+	const send = (url) => {
+		let handled = false
+		f.app.emit(
+			'open-url',
+			{
+				preventDefault() {
+					handled = true
+				},
+			},
+			url,
+		)
+		return handled
+	}
+	assert.equal(send('kody://open/@acme/-/jobs?tab=runs#r1'), true)
+	await f.start()
+	await f.finish()
+	assert.deepEqual(f.windows[0].loads, [
+		'https://kody.codes/@acme/-/jobs?tab=runs#r1',
+	])
+	assert.equal(send('kody://open/account'), true)
+	await new Promise(setImmediate)
+	assert.deepEqual(f.windows[1].loads, ['https://kody.codes/account'])
+})
