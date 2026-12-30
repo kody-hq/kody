@@ -196,7 +196,7 @@ function markdownAlternate(path: string) {
 function publicPageHead(
 	pageId: PublicOgPageId,
 	title: string,
-	extra?: Pick<DocumentHeadDescriptor, 'links'>,
+	extra?: Pick<DocumentHeadDescriptor, 'links'> & { imagePath?: string },
 ): DocumentHeadDescriptor {
 	const page = publicOgPages[pageId]
 	return {
@@ -205,7 +205,7 @@ function publicPageHead(
 		og: {
 			title: page.ogTitle,
 			description: page.ogDescription,
-			imagePath: `/og/${pageId}.png`,
+			imagePath: extra?.imagePath ?? `/og/${pageId}.png`,
 		},
 		links: extra?.links,
 	}
@@ -591,7 +591,9 @@ const routeDocumentHeads = {
 		),
 		description: publicOgPages['internal-tools'].ogDescription,
 	},
-	partners: publicPageHead('partners', 'Become a Kody Partner'),
+	partners: publicPageHead('partners', 'Become a Kody Partner', {
+		imagePath: '/images/partners/paper-plane.png',
+	}),
 	adminPartners: titleOnly('Kody Partners'),
 	pricing: publicPageHead('pricing', 'Pricing'),
 	withTanStack: featurePageHead('with-tanstack', 'Kody + TanStack', 'tanstack'),
