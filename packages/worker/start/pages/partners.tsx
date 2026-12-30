@@ -16,17 +16,29 @@ import { kodyLogoOutlinedSvgMarkup } from '../brand/kody-logo.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import { Button } from '../components/button.tsx'
 import { useHydrated } from '../components/use-hydrated.ts'
+import { Inline } from '../components/layout.tsx'
 import { Field } from '../components/field.tsx'
 import { Input, Select, Textarea } from '../components/input.tsx'
 import { Alert } from '../components/alert.tsx'
 import { publicAsset } from '../public-assets.ts'
+
+import {
+	AirMailStamp,
+	PaperPlane,
+	QuoteToBooking,
+	RollingHills,
+} from './partner-illustrations.tsx'
 
 const pageCss: CSSObject = {
 	'--sky': '#b6e1fd',
 	'--paper': '#fffdf7',
 	'--ink': '#182f46',
 	'--accent': '#fb632e',
-	background: 'var(--paper)',
+	'--hill-far': '#a9d6da',
+	'--hill-mid': '#69b1ae',
+	'--hill-near': '#276e72',
+	background: 'linear-gradient(var(--paper) 78%,var(--sky))',
+	overflowX: 'clip',
 	color: 'var(--ink)',
 	font: '500 17px/1.55 var(--font-body)',
 	'& h1, & h2, & h3, & p': { margin: 0, color: 'inherit' },
@@ -40,6 +52,9 @@ const pageCss: CSSObject = {
 	'& h3': { fontSize: 25, marginBottom: 'var(--spacing-sm)' },
 	'& a:focus-visible': { outline: '3px solid currentColor', outlineOffset: 5 },
 	'@media (prefers-color-scheme: dark)': {
+		'--hill-far': '#346080',
+		'--hill-mid': '#234766',
+		'--hill-near': '#102539',
 		'--sky': '#194977',
 		'--paper': '#0e1c2c',
 		'--ink': '#f5f8ff',
@@ -96,10 +111,11 @@ const detailsCss: CSSObject = {
 	alignItems: 'start',
 	width: 'min(90%,1100px)',
 	marginInline: 'auto',
-	paddingBottom: 'max(var(--spacing-2xl),8vw)',
+	paddingBottom: 'var(--spacing-xl)',
 	'@media(max-width:850px)': { gridTemplateColumns: '1fr', maxWidth: 560 },
 }
 const panelCss: CSSObject = {
+	position: 'relative',
 	background: 'var(--color-surface)',
 	border: '1px solid var(--color-border)',
 	borderRadius: 24,
@@ -132,9 +148,7 @@ function Flight() {
 				strokeDasharray="4 7"
 				strokeLinecap="round"
 			/>
-			<path d="M123 21L207 2L172 70L156 39Z" fill="var(--accent)" />
-			<path d="M156 39L207 2L149 34L143 58Z" fill="#bd4318" />
-			<path d="M143 58L156 39L161 49Z" fill="#f68b54" />
+			<PaperPlane />
 		</svg>
 	)
 }
@@ -191,14 +205,27 @@ export function PartnersPage({
 					</h1>
 					<p
 						css={{
+							fontFamily: 'var(--font-display)',
+							fontSize: 'clamp(26px,3.1vw,46px)',
+							fontWeight: 800,
+							letterSpacing: '-.025em',
+							lineHeight: 1.1,
+							textWrap: 'balance',
+						}}
+					>
+						Lead AI Transformation for your clients.
+					</p>
+					<p
+						css={{
 							maxWidth: '32em',
 							textWrap: 'balance',
 							fontSize: 'clamp(18px,1.7vw,24px)',
 							lineHeight: 1.4,
 						}}
 					>
-						Start a business or grow your agency by replacing the tools your
-						clients pay for with software built around how they work.
+						Agents can write software. Businesses need someone who understands
+						their work, knows what to build and can help their team put it to
+						use.
 					</p>
 					<SiteLink
 						href="#apply"
@@ -228,19 +255,39 @@ export function PartnersPage({
 						paddingBlock: 'var(--spacing-md)',
 					}}
 				>
-					<h2>Start with one client.</h2>
+					<h2>Build an AI Transformation agency.</h2>
 					<p>
-						Imagine a landscaper who copies quote requests from a website into a
-						spreadsheet, then texts the crew. Move their site from WordPress,
-						Wix or Squarespace to Kody and connect each request to the crew’s
-						schedule.
+						Digital transformation agencies helped businesses move online in the
+						2000s and 2010s. Now you can help those businesses replace the tools
+						they pay for and the manual work that holds them together.
 					</p>
 					<p>
-						Kody gives your agent the tools to build, review and ship those
-						changes. You and your client can each use the agent you prefer.
+						Starting solo? Show a local business something you’ve built for
+						yourself. Already run an agency? Ask a client what still happens by
+						hand after someone fills out a form on the site you built.
+					</p>
+					<QuoteToBooking />
+					<div>
+						<h3>Start with one workflow</h3>
+						<p>
+							Say a landscaper copies quote requests into a spreadsheet and
+							texts the crew. Move their site from WordPress, Wix or Squarespace
+							to Kody. Have your agent build one system that collects requests,
+							suggests open times and drafts replies for the owner to approve.
+						</p>
+					</div>
+					<p>
+						Kody gives your agent the tools to build, review and ship changes.
+						Try the new process with the crew. If they can answer more requests
+						in a day, you’ve got a result to show your next client.
 					</p>
 					<div>
-						<h3>Run it for them</h3>
+						<h3>
+							<span aria-hidden="true" css={{ color: 'var(--accent)' }}>
+								✳{' '}
+							</span>
+							Run it for them
+						</h3>
 						<p>
 							Create and manage a Kody organization for your client. Handle
 							requests, improve the software and send updates. They never need
@@ -248,16 +295,22 @@ export function PartnersPage({
 						</p>
 					</div>
 					<div>
-						<h3>Teach their team</h3>
+						<h3>
+							<span aria-hidden="true" css={{ color: 'var(--accent)' }}>
+								✳{' '}
+							</span>
+							Teach their team
+						</h3>
 						<p>
-							Connect their agent, build their first packages and show them how
-							to make changes. Stay on retainer for bigger projects and ongoing
-							support.
+							Connect the agent they prefer, build their first packages and show
+							them how to make changes. Stay on retainer for bigger projects and
+							ongoing support.
 						</p>
 					</div>
 				</section>
 				<Application siteKey={siteKey} />
 			</div>
+			<RollingHills />
 		</div>
 	)
 }
@@ -293,18 +346,20 @@ function Application({ siteKey }: { siteKey: string | null }) {
 					<Flight />
 					<h2>You’re a Kody Partner!</h2>
 					<p>
-						Your application is approved. Start by building something you need
-						in your own work. Then show it to a client and ask what they’d like
-						to change.
+						Your application is approved. Ask a client to walk you through a
+						task they repeat every week. Build a first version with your agent,
+						then try it together.
 					</p>
 					<Button href="/docs">Explore the docs</Button>
 				</div>
 			) : (
 				<>
-					<h2>Apply now</h2>
+					<Inline align="end" justify="between" gap="sm" wrap={false}>
+						<h2>Apply now</h2>
+						<AirMailStamp />
+					</Inline>
 					<p css={{ marginTop: 'var(--spacing-sm)' }}>
-						Apply on your own, with a small team or as an agency. Approval is
-						instant.
+						Apply on your own, with a small team or as an agency.
 					</p>
 					<noscript>Please turn on JavaScript to apply.</noscript>
 					<form
