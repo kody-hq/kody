@@ -36,12 +36,12 @@ opts in. For both monthly and annual invoices, prorate the actual amount paid
 over the service period and credit each unused dollar as $1 in the existing
 wallet. Preserve balances and refill preferences.
 
-The standard monthly allowance is \$10. Switching preserves the organization’s
-existing allowance. Unused monthly credits expire. Usage draws on the monthly
-allowance and then prepaid credits. It stops at exhaustion or the \$2,500
-monthly usage cap. Usage paid with manually added credits counts toward that
-cap. Higher caps require an Enterprise conversation. The spending rate applies
-only to usage.
+When an owner switches, the organization receives its monthly allowance. The
+standard amount is \$10. Unused monthly credits expire. Usage draws on the
+monthly allowance and then prepaid credits. It stops at exhaustion or the
+\$2,500 monthly usage cap. Usage paid with manually added credits counts toward
+that cap. Higher caps require an Enterprise conversation. The spending rate
+applies only to usage.
 
 An organization owner can preview a switch from an active subscription to usage
 billing. The preview fixes the unused paid value for up to five minutes and
