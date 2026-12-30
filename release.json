@@ -1,15 +1,15 @@
 {
-	"commit": "14747bd9a96822a69eda34cc8f6e2a44a6194e8f",
-	"tree": "ccfed1e09bc9e61f97a5778d4116c4d53ee447e3",
-	"recordedAt": "2026-12-30T16:29:12.569Z",
-	"runId": "52790610352",
+	"commit": "d1420e89874adeff7b441bc8013bca708d00a7ad",
+	"tree": "356f1a15e4117c95c0bbc6f7ca1ef056d9bc78aa",
+	"recordedAt": "2026-12-30T16:55:32.541Z",
+	"runId": "52795429642",
 	"versions": {
-		"platform": "34d0634a-b698-49df-a911-b6d00a82f5a3",
-		"runtime": "60150664-57d8-4a71-a108-84492e3f6b8d",
-		"origin": "6f1dea86-e284-4809-b22e-8f29fe73a0f5"
+		"platform": "24319721-133c-4c40-9cf7-9eb742fcaa66",
+		"runtime": "9359d2be-e628-4342-9df6-5716eb39430c",
+		"origin": "ce20f9cc-468b-4e0b-b9a6-1b0b86b57ec4"
 	},
 	"migrationHead": {
-		"packages/worker/migrations": "9795ff60b0aa93a2d87ae1df5163f0802e436d32:0580-tracked-usage-start.sql",
+		"packages/worker/migrations": "17f8c51a75016486587cbe208f5644d50d67c00a:0581-app-guide.sql",
 		"packages/jobs-worker/migrations": "6fc5a54861368b97cce99b641c49bad9f8815caa:0013-scheduled-start.sql",
 		"packages/worker/audit-migrations": "f4194daee2da5cf51167ed474a439bf8c465042e:0005-seat-quantity-synced-time.sql"
 	}
