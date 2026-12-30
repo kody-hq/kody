@@ -445,6 +445,20 @@ test('only credit-billed activity uses credits with a fetch safety limit', () =>
 		resolveEntitlementLimits({
 			...org,
 			limitOverrides: [
+				{ key: 'outbound_fetches_per_day', value: 0, expiresAt: null },
+				{ key: 'execute_unique_workers_per_week', value: 100, expiresAt: null },
+				{ key: 'job_runs_per_day', value: 50, expiresAt: null },
+			],
+		}),
+	).toMatchObject({
+		maxOutboundFetchesPerDay: 0,
+		maxExecuteUniqueWorkersPerWeek: 100,
+		maxJobRunsPerDay: 50,
+	})
+	expect(
+		resolveEntitlementLimits({
+			...org,
+			limitOverrides: [
 				{
 					key: 'execute_unique_workers_per_day',
 					value: 200,

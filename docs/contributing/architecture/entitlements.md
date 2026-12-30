@@ -525,9 +525,12 @@ plan change. Overrides are data; no code names an org.
   `applyLimitOverrides`. Every path with an entitlement uses
   `resolveEntitlementLimit` / `resolveWeeklyEntitlementLimit`; `resolvePlan*`
   only answers what a plan gives.
-- **Raise only:** enforced value is `max(plan, override)`. Weekly keys do
-  nothing where the plan has no weekly window. The fail-closed Free fallback
-  never carries overrides.
+- **Activity overrides on credit-billed Free orgs** set the effective limit for
+  unique execute workers, job runs, automation invocations and outbound fetches.
+  A stored cap can restrict activity or add a weekly window. Zero blocks it.
+- **Other admin overrides** use `max(plan, override)` and apply weekly keys only
+  where a weekly window exists. The fail-closed Free fallback never carries
+  overrides.
 - **Freshness:** every counted check reads overrides live from D1 in parallel
   with the cached entitlement, so changes bind on the next check.
 - **Caps, never prices:** daily keys do not lift the
