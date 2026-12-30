@@ -267,3 +267,21 @@ test('first-party documents allow only the reviewed scripts and this request non
 		],
 	])
 })
+
+test('authorize documents keep OAuth parameters out of same-origin referrers', () => {
+	const response = secureNativeResponse(
+		new Request('https://kody.test/oauth/package-app/authorize?state=private'),
+		new Response(null, {
+			status: 503,
+			headers: {
+				'Content-Type': 'text/html',
+				'Referrer-Policy': 'no-referrer',
+				'Retry-After': '10',
+			},
+		}),
+		env,
+		'nonce',
+	)
+	expect(response.headers.get('Referrer-Policy')).toBe('no-referrer')
+	expect(response.headers.get('Retry-After')).toBe('10')
+})

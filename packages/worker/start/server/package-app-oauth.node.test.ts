@@ -219,3 +219,103 @@ test('native decisions share the protocol auth rate limit before issuing a code'
 	expect(state.resolve).not.toHaveBeenCalled()
 	expect(state.header).toHaveBeenCalledWith('Retry-After', '15')
 })
+
+const authorizeUrl = 'https://kody.test/oauth/package-app/authorize'
+const authorizeParams = {
+	client_id: 'owner/app',
+	state: 'private+state&"><script>',
+	redirect_uri: 'https://untrusted.test/-/auth/callback',
+	code_challenge: 'private-pkce',
+	code_challenge_method: 'S256',
+	response_type: 'code',
+	scope: 'profile email',
+}
+
+test.each(['GET', 'POST'])(
+	'%s returns a private retry document on storage failure without replaying authorization',
+	async (method) => {
+		const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+		try {
+			const error = new Error('private-pkce', {
+				cause: new Error(
+					'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.',
+				),
+			})
+			state.resolve.mockRejectedValue(error)
+			const response: Response =
+				method === 'POST'
+					? await packageAppOauthAuthorizePost({
+							request: new Request(authorizeUrl, {
+								method: 'POST',
+								body: new URLSearchParams({
+									...authorizeParams,
+									decision: 'approve',
+									credential_need: 'private-choice',
+								}),
+							}),
+						})
+					: await packageAppOauthAuthorizeDocument({
+							request: new Request(
+								authorizeUrl + '?' + new URLSearchParams(authorizeParams),
+							),
+							next: vi.fn(),
+						})
+			expect(state.resolve).toHaveBeenCalledOnce()
+			expect(response.status).toBe(503)
+			expect(response.headers.get('Retry-After')).toBe('10')
+			expect(response.headers.get('Referrer-Policy')).toBe('no-referrer')
+			expect(response.headers.get('Cache-Control')).toContain('no-store')
+			expect(response.headers.get('Content-Type')).toContain('text/html')
+			expect(response.headers.has('Location')).toBe(false)
+			const body = await response.text()
+			expect(body).not.toMatch(/D1_ERROR|private-choice|<script>|<form/)
+			const link = body.match(/href="([^"]+)"/)?.[1]
+			const retry = new URL(link!.replaceAll('&amp;', '&'), authorizeUrl)
+			expect(retry.origin + retry.pathname).toBe(authorizeUrl)
+			expect(Object.fromEntries(retry.searchParams)).toEqual({
+				...authorizeParams,
+				prompt: 'consent',
+			})
+			expect(log.mock.calls).toEqual([
+				[
+					'Package app authorization failed',
+					{ method, cause: 'overloaded', attempts: null },
+				],
+			])
+		} finally {
+			log.mockRestore()
+		}
+	},
+)
+
+test('unexpected failures stay local and HEAD omits the body', async () => {
+	const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+	try {
+		state.resolve.mockRejectedValue(new Error('private-detail'))
+		for (const method of ['GET', 'HEAD']) {
+			const response: Response = await packageAppOauthAuthorizeDocument({
+				request: new Request(authorizeUrl, { method }),
+				next: vi.fn(),
+			})
+			expect(response.status).toBe(500)
+			expect(response.headers.has('Retry-After')).toBe(false)
+			const body = await response.text()
+			expect(body).not.toContain('private-detail')
+			if (method === 'GET') expect(body).toContain('Try again')
+			else expect(body).toBe('')
+		}
+	} finally {
+		log.mockRestore()
+	}
+})
+
+test('expected validation responses pass through', async () => {
+	const response = new Response('invalid_request', { status: 400 })
+	state.resolve.mockResolvedValue(response)
+	expect(
+		await packageAppOauthAuthorizeDocument({
+			request: new Request(authorizeUrl),
+			next: vi.fn(),
+		}),
+	).toBe(response)
+})
