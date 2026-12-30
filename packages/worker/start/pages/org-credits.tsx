@@ -1,4 +1,12 @@
 /** @jsxImportSource @emotion/react */
+import { usageCreditMultiplier } from '#universal/tracked-pricing.ts'
+import {
+	allowanceCopy,
+	creditLimitCopy,
+	runCopy,
+	runRate,
+} from './usage-credit-copy.ts'
+import { UsageCreditControls } from './usage-credit-controls.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
@@ -72,14 +80,19 @@ function renderBudgets(data: OrgCreditsLoaderData) {
 	)
 }
 
-function renderBalance(wallet: NonNullable<OrgCreditsLoaderData['wallet']>) {
+function renderBalance(
+	wallet: NonNullable<OrgCreditsLoaderData['wallet']>,
+	usage: boolean,
+) {
 	return (
 		<AccountManagementPanel
 			title="Balance"
 			description={
-				wallet.creditsEligible
-					? 'Your prepaid balance covers compute past the monthly include and Chat attachments.'
-					: 'Credits pay for usage past the Pro monthly include. This organization is not on Pro, so the balance is kept until it is.'
+				usage
+					? `${allowanceCopy} Usage costs ${usageCreditMultiplier} times tracked cost. Runs cost ${runRate}. ${runCopy} ${creditLimitCopy}`
+					: wallet.creditsEligible
+						? 'Your prepaid balance covers compute past the monthly include and Chat attachments.'
+						: 'Credits pay for usage past the Pro monthly include. This organization is not on Pro, so the balance is kept until it is.'
 			}
 		>
 			<p
@@ -95,12 +108,14 @@ function renderBalance(wallet: NonNullable<OrgCreditsLoaderData['wallet']>) {
 			>
 				{formatLedgerMicroUsd(wallet.balanceMicroUsd)}
 			</p>
-			<p css={css(descriptionCss)}>
-				Auto-refill is {wallet.autoRefillEnabled ? 'on' : 'off'}.{' '}
-				<TextLink href={wallet.manageHref}>
-					Add credits or change auto-refill
-				</TextLink>
-			</p>
+			{usage ? null : (
+				<p css={css(descriptionCss)}>
+					Auto-refill is {wallet.autoRefillEnabled ? 'on' : 'off'}.{' '}
+					<TextLink href={wallet.manageHref}>
+						Add credits or change auto-refill
+					</TextLink>
+				</p>
+			)}
 		</AccountManagementPanel>
 	)
 }
@@ -211,7 +226,23 @@ export function OrgCreditsPage({
 				description="Credit balance, budgets, and every credit added or spent."
 				currentHref={currentHref}
 			/>
-			{payload.wallet ? renderBalance(payload.wallet) : null}
+			{payload.wallet
+				? renderBalance(payload.wallet, !!payload.usageControls)
+				: null}
+			{payload.usageControls ? (
+				<UsageCreditControls
+					key={JSON.stringify([
+						actorKey,
+						orgSlug,
+						payload.usageControls.version,
+						payload.usageControls.checkoutVersion,
+						payload.usageControls.checkoutCents,
+					])}
+					actorKey={actorKey}
+					orgSlug={orgSlug}
+					controls={payload.usageControls}
+				/>
+			) : null}
 			{renderBudgets(payload)}
 			{payload.access === 'member' ? (
 				<p css={descriptionCss} data-org-credits-member-note>

@@ -160,7 +160,7 @@ export async function loadAccountCreditsUser(input: {
 /**
  * The Credits section of `/account/usage`, plus the wallet read the usage
  * story's alarm needs so the page reads the wallet once. Operator plans get
- * no section; accounts without a wallet get only the switch-to-Pro prompt.
+ * no section. Free organizations can have prepaid credit without Pro eligibility.
  * Pass {@link wallet} when `/account/usage` already loaded it for entitlement
  * resolution so the page does not query `credit_wallets` again.
  */
@@ -192,9 +192,15 @@ export async function loadAccountUsageCredits(input: {
 		configured &&
 		getPurchasablePlans(input.env).includes('pro')
 	if (input.entitlement.creditWallet === 'none') {
+		const prepaid =
+			input.entitlement.plan === 'free'
+				? (input.wallet ??
+					(await readCreditWallet(input.env.APP_DB, input.stableUserId)))
+				: null
 		return {
 			credits: {
 				eligible: false,
+				...(prepaid ? { balanceMicroUsd: prepaid.balanceMicroUsd } : {}),
 				canSwitchToPro,
 				billingHref: input.billingHref,
 			},

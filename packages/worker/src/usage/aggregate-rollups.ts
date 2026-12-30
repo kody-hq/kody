@@ -21,6 +21,7 @@
 import {
 	coalescedCountUsageEventTypes,
 	customerCpuSurfaces,
+	customerWriteClass,
 } from '#universal/usage-event-types.ts'
 import {
 	creditAttributionMeterFromRollup,
@@ -331,6 +332,8 @@ export function buildMonthToDateAggregateQuery(
 SELECT
 	blob1 AS user_id,
 	${usageRollupMetricSql} AS metric,${subjects}
+	sum(if(blob2 = 'durable_object_rows_written' AND blob3 != '${customerWriteClass}',
+		if(double3 > 0, double3, 1.0), 0.0) * _sample_interval) AS platform_writes,
 	sum(
 		if(${coalescedMetrics} AND double3 > 0, double3, 1.0) * _sample_interval
 	) AS event_count,
@@ -360,6 +363,7 @@ FORMAT JSON
 }
 
 type AnalyticsEngineSqlRow = {
+	platform_writes?: number | string
 	budget_day?: number | string
 	budget_hour?: number | string
 	first_second?: number | string
@@ -698,6 +702,20 @@ export async function aggregateUsageRollups(
 			(row) => row.month && analyticsMonthsWithRows.has(row.month),
 		),
 	]
+	// Keep the historical write total. Expose the internal share from the
+	// same sample without another Analytics Engine point or query.
+	for (const row of rows) {
+		if (
+			row.metric !== 'durable_object_rows_written' ||
+			!Number(row.platform_writes)
+		)
+			continue
+		allRows.push({
+			...row,
+			metric: 'durable_object_platform_rows_written',
+			event_count: Number(row.platform_writes),
+		})
+	}
 	for (const row of allRows) {
 		if (!row.user_id || !row.metric) continue
 		const rowMonth = row.month ?? month
