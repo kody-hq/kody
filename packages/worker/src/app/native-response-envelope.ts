@@ -142,7 +142,8 @@ export function secureNativeResponse(
 		headers.get('Content-Type')?.startsWith('application/json')
 	for (const [name, value] of Object.entries(firstPartySecurityHeaders)) {
 		if (
-			(deviceJson || url.pathname === packageAppOauthPaths.authorize) &&
+			(deviceJson ||
+				(url.pathname === packageAppOauthPaths.authorize && status >= 500)) &&
 			name === 'Referrer-Policy' &&
 			headers.get(name) === 'no-referrer'
 		)
