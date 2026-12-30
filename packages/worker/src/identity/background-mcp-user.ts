@@ -8,6 +8,8 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { AccountSuspendedError } from '#worker/account/account-suspension.ts'
+import { readsD1Replica } from '#worker/d1-replica-reads.ts'
+import { isRetryableD1LockError } from '#worker/d1-retry.ts'
 import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
 import { getUserRolesAndPermissions } from './permissions-db.ts'
 import { resolveDisplayName } from './username.ts'
@@ -51,6 +53,76 @@ function isMissingOrgsTableError(error: unknown) {
 	return error instanceof Error && /no such table:\s*orgs/i.test(error.message)
 }
 
+type BackgroundUserRow = {
+	id: number
+	email: string
+	username: string
+	display_name: string | null
+	stable_user_id: string
+	personal_org_id: string | null
+	suspended_at: string | null
+	deleting_at: string | null
+	deleted_at: string | null
+	guest_expires_at?: string | null
+}
+
+type BackgroundOrgRow = {
+	slug: string
+	display_name: string | null
+	suspended_at: string | null
+	deleting_at: string | null
+}
+
+/**
+ * Read the person and the org for an owner id in one D1 round trip. `org` only
+ * means something when `user` is null.
+ */
+async function readBackgroundOwnerRows(
+	db: D1Database,
+	ownerId: string,
+): Promise<{ user: BackgroundUserRow | null; org: BackgroundOrgRow | null }> {
+	const userRead = db
+		.prepare(
+			`SELECT id, email, username, display_name, stable_user_id,
+				personal_org_id, suspended_at, deleting_at, deleted_at, guest_expires_at
+			 FROM users
+			 WHERE stable_user_id = ? OR personal_org_id = ?`,
+		)
+		.bind(ownerId, ownerId)
+	const orgRead = db
+		.prepare(
+			`SELECT slug, display_name, suspended_at, deleting_at
+			 FROM orgs
+			 WHERE id = ?${andLiveDeletedAtSql()}`,
+		)
+		.bind(ownerId)
+	// A failed replica read must replay the whole request on the primary.
+	const canReadAgain = !readsD1Replica()
+	try {
+		const [users, orgs] = await db.batch([userRead, orgRead])
+		return {
+			user: (users?.results[0] as BackgroundUserRow | undefined) ?? null,
+			org: (orgs?.results[0] as BackgroundOrgRow | undefined) ?? null,
+		}
+	} catch (error) {
+		// One failed statement fails the batch, so a missing `orgs` table would
+		// also fail people. D1 documents automatic retries for read-only queries
+		// but not for batches, so a transient failure uses single reads too.
+		const readSeparately =
+			isMissingOrgsTableError(error) ||
+			(canReadAgain && isRetryableD1LockError(error))
+		if (!readSeparately) throw error
+	}
+	const user = await userRead.first<BackgroundUserRow>()
+	if (user) return { user, org: null }
+	try {
+		return { user: null, org: await orgRead.first<BackgroundOrgRow>() }
+	} catch (error) {
+		if (isMissingOrgsTableError(error)) return { user: null, org: null }
+		throw error
+	}
+}
+
 /**
  * Person accounts and team orgs share the owner-id space that package jobs,
  * invokes, and saved-package projection pass into this lookup. A live team
@@ -58,36 +130,10 @@ function isMissingOrgsTableError(error: unknown) {
  * each decide between a person and an org. A person id still wins: a deleting
  * or soft-deleted user is missing even when a personal org remains.
  */
-async function loadBackgroundTeamOrg(
-	db: D1Database,
+function backgroundTeamOrgUser(
 	ownerId: string,
-): Promise<BackgroundMcpUser> {
-	let org: {
-		slug: string
-		display_name: string | null
-		suspended_at: string | null
-		deleting_at: string | null
-	} | null
-	try {
-		org = await db
-			.prepare(
-				`SELECT slug, display_name, suspended_at, deleting_at
-				 FROM orgs
-				 WHERE id = ?${andLiveDeletedAtSql()}`,
-			)
-			.bind(ownerId)
-			.first<{
-				slug: string
-				display_name: string | null
-				suspended_at: string | null
-				deleting_at: string | null
-			}>()
-	} catch (error) {
-		if (isMissingOrgsTableError(error)) {
-			throw backgroundMcpUserNotFound(ownerId)
-		}
-		throw error
-	}
+	org: BackgroundOrgRow | null,
+): BackgroundMcpUser {
 	if (!org || org.deleting_at) {
 		throw backgroundMcpUserNotFound(ownerId)
 	}
@@ -113,28 +159,9 @@ async function loadBackgroundMcpUser(
 	db: D1Database,
 	userId: string,
 ): Promise<BackgroundMcpUser> {
-	const user = await db
-		.prepare(
-			`SELECT id, email, username, display_name, stable_user_id,
-				personal_org_id, suspended_at, deleting_at, deleted_at, guest_expires_at
-			 FROM users
-			 WHERE stable_user_id = ? OR personal_org_id = ?`,
-		)
-		.bind(userId, userId)
-		.first<{
-			id: number
-			email: string
-			username: string
-			display_name: string | null
-			stable_user_id: string
-			personal_org_id: string | null
-			suspended_at: string | null
-			deleting_at: string | null
-			deleted_at: string | null
-			guest_expires_at?: string | null
-		}>()
+	const { user, org } = await readBackgroundOwnerRows(db, userId)
 	if (!user) {
-		return await loadBackgroundTeamOrg(db, userId)
+		return backgroundTeamOrgUser(userId, org)
 	}
 	if (user.deleting_at || user.deleted_at) {
 		throw backgroundMcpUserNotFound(userId)
