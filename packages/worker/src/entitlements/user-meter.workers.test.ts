@@ -25,6 +25,12 @@ import {
 	endedRunWriteLeaseGraceMs,
 	writeLeaseTtlMs,
 } from '#worker/account/write-lease-timing.ts'
+import {
+	AccountDeletionInProgressError,
+	markAccountDeleting,
+	markOrgDeleting,
+	withAccountWriteLease,
+} from '#worker/account/deletion-state.ts'
 import { withPatchedDbPrepare } from '#worker/test-support/user-meter.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
@@ -1511,6 +1517,232 @@ test('UserMeter write leases lapse without renewal, and a deletion claims the la
 	} finally {
 		vi.useRealTimers()
 	}
+}, 30_000)
+
+/** Every order of the writer's two steps and deletion's two marks. */
+function writerDeletionOrders() {
+	type Step = 'd1-check' | 'acquire' | 'd1-mark' | 'meter-mark'
+	const permute = (steps: Array<Step>): Array<Array<Step>> =>
+		steps.length === 0
+			? [[]]
+			: steps.flatMap((step) =>
+					permute(steps.filter((other) => other !== step)).map((rest) => [
+						step,
+						...rest,
+					]),
+				)
+	return permute(['d1-check', 'acquire', 'd1-mark', 'meter-mark']).filter(
+		(order) => order.indexOf('d1-mark') < order.indexOf('meter-mark'),
+	)
+}
+
+function createStep() {
+	let start: () => void = () => undefined
+	let finish: () => void = () => undefined
+	const started = new Promise<void>((resolve) => {
+		start = resolve
+	})
+	const finished = new Promise<void>((resolve) => {
+		finish = resolve
+	})
+	return { start, started, finish, finished }
+}
+
+for (const owner of ['personal account', 'team org'] as const) {
+	test(`no write runs unless deletion counted its lease, in every order (${owner})`, async () => {
+		await ensureEntitlementTestSchema(env.APP_DB)
+		const orders = writerDeletionOrders()
+		expect(orders).toHaveLength(12)
+		for (const order of orders) {
+			const label = order.join(' > ')
+			let ownerId = ownerIdFromStored(`team-${crypto.randomUUID()}`)
+			let dbUserId = -1
+			if (owner === 'personal account') {
+				const { userId } = await seedFreeUser('meter-lease-order')
+				ownerId = ownerIdFromStored(userId)
+				dbUserId = (await env.APP_DB.prepare(
+					`SELECT id FROM users WHERE stable_user_id = ?`,
+				)
+					.bind(userId)
+					.first<number>('id'))!
+			} else {
+				await env.APP_DB.prepare(
+					`INSERT INTO orgs (id, slug, created_at, updated_at) VALUES (?, ?, ?, ?)`,
+				)
+					.bind(ownerId, ownerId, '2026-08-01', '2026-08-01')
+					.run()
+			}
+			const meter = userMeterRpc({ env, userId: ownerId })
+
+			// Each step runs only when its turn comes; later calls pass through.
+			const steps = {
+				'd1-check': createStep(),
+				acquire: createStep(),
+				'd1-mark': createStep(),
+				'meter-mark': createStep(),
+			}
+			const inTurn = async <T>(name: keyof typeof steps, run: () => T) => {
+				await steps[name].started
+				try {
+					return await run()
+				} finally {
+					steps[name].finish()
+				}
+			}
+			const gatedEnv = {
+				USER_METER: {
+					idFromName: (name: string) => env.USER_METER.idFromName(name),
+					get: () => ({
+						acquireWriteLease: (
+							args: Parameters<typeof meter.acquireWriteLease>[0],
+						) => inTurn('acquire', () => meter.acquireWriteLease(args)),
+						markDeleting: (args: Parameters<typeof meter.markDeleting>[0]) =>
+							inTurn('meter-mark', () => meter.markDeleting(args)),
+						clearDeleting: () => meter.clearDeleting(),
+						renewWriteLease: (
+							args: Parameters<typeof meter.renewWriteLease>[0],
+						) => meter.renewWriteLease(args),
+						releaseWriteLease: (
+							args: Parameters<typeof meter.releaseWriteLease>[0],
+						) => meter.releaseWriteLease(args),
+					}),
+				} as unknown as Env['USER_METER'],
+			}
+			// The whole D1 check is one step: every read waits for its turn.
+			let reads = 0
+			const native = new WeakMap<object, D1PreparedStatement>()
+			const read = async <T>(run: () => Promise<T>) => {
+				reads += 1
+				await steps['d1-check'].started
+				const result = await run()
+				reads -= 1
+				setTimeout(() => {
+					if (reads === 0) steps['d1-check'].finish()
+				}, 0)
+				return result
+			}
+			const gatedDb = {
+				prepare: (sql: string) => {
+					const statement = env.APP_DB.prepare(sql)
+					return {
+						bind: (...values: Array<unknown>) => {
+							const bound = statement.bind(...values)
+							const gated = {
+								first: () => read(() => bound.first()),
+								all: () => read(() => bound.all()),
+							}
+							native.set(gated, bound)
+							return gated
+						},
+					}
+				},
+				batch: (statements: Array<object>) =>
+					read(() =>
+						env.APP_DB.batch(
+							statements.map((s) => native.get(s) ?? (s as never)),
+						),
+					),
+			} as unknown as D1Database
+
+			const writeStarted = createStep()
+			const finishWrite = createStep()
+			let writes = 0
+			const writer = withAccountWriteLease({
+				db: gatedDb,
+				ownerId,
+				env: gatedEnv,
+				async write() {
+					writes += 1
+					writeStarted.start()
+					await finishWrite.finished
+				},
+			}).then(
+				() => null,
+				(error: unknown) => error,
+			)
+			const deletion = inTurn('d1-mark', async () => {
+				const marking =
+					owner === 'personal account'
+						? markAccountDeleting({ db: env.APP_DB, dbUserId, env: gatedEnv })
+						: markOrgDeleting({ db: env.APP_DB, orgId: ownerId, env: gatedEnv })
+				const table = owner === 'personal account' ? 'users' : 'orgs'
+				const key = owner === 'personal account' ? 'stable_user_id' : 'id'
+				await vi.waitFor(async () => {
+					expect(
+						await env.APP_DB.prepare(
+							`SELECT deleting_at FROM ${table} WHERE ${key} = ?`,
+						)
+							.bind(ownerId)
+							.first('deleting_at'),
+					).not.toBeNull()
+				})
+				return { marking }
+			})
+
+			const writerSteps = new Set(['d1-check', 'acquire'])
+			for (const step of order) {
+				steps[step].start()
+				await steps[step].finished
+				writerSteps.delete(step)
+				// Let the writer get as far as it can before the next step.
+				if (writerSteps.size === 0)
+					await Promise.race([writeStarted.started, writer])
+			}
+			const { leaseCount } = await (await deletion).marking
+			const at = (step: (typeof order)[number]) => order.indexOf(step)
+			const mayWrite =
+				at('d1-check') < at('d1-mark') && at('acquire') < at('meter-mark')
+
+			// A write that ran was counted, so that deletion stops and retries.
+			expect(writes, label).toBe(mayWrite ? 1 : 0)
+			if (mayWrite) expect(leaseCount, label).toBe(1)
+			finishWrite.finish()
+			const outcome = await writer
+			if (mayWrite) expect(outcome, label).toBeNull()
+			else expect(outcome, label).toBeInstanceOf(AccountDeletionInProgressError)
+			expect(await meter.countActiveWriteLeases(), label).toEqual({ count: 0 })
+			// The writer never cleared the live deletion's tombstone.
+			expect((await meter.readDeletionState()).deletingAt, label).not.toBeNull()
+		}
+	}, 60_000)
+}
+
+test('a refused write leaves no rows or alarm on a purged or unknown owner', async () => {
+	await ensureEntitlementTestSchema(env.APP_DB)
+	const ownerId = ownerIdFromStored(`gone-${crypto.randomUUID()}`)
+	const meter = userMeterRpc({ env, userId: ownerId })
+	await meter.markDeleting({ deletingAt: '2026-08-01 10:00:00' })
+	await meter.purge()
+	await meter.clearDeleting()
+	const write = vi.fn(async () => 'should not run')
+	for (const goneId of [
+		ownerId,
+		ownerIdFromStored(`unknown-${crypto.randomUUID()}`),
+	]) {
+		await expect(
+			withAccountWriteLease({ db: env.APP_DB, ownerId: goneId, env, write }),
+		).rejects.toBeInstanceOf(AccountDeletionInProgressError)
+		const stub = env.USER_METER.get(
+			env.USER_METER.idFromName(userMeterDurableObjectName(goneId)),
+		)
+		const stored = await runInDurableObject(stub, async (_instance, state) => ({
+			alarm: await state.storage.getAlarm(),
+			rows: [
+				'account_write_leases',
+				'account_write_lease_releases',
+				'deletion_state',
+				'daily_counters',
+				'storage_bytes_state',
+			].map(
+				(table) =>
+					state.storage.sql
+						.exec<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`)
+						.one().count,
+			),
+		}))
+		expect(stored).toEqual({ alarm: null, rows: [0, 0, 0, 0, 0] })
+	}
+	expect(write).not.toHaveBeenCalled()
 }, 30_000)
 
 test('UserMeter run write leases are acquired or extended in one call and refused once deletion starts', async () => {
