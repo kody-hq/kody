@@ -5,7 +5,11 @@ import {
 import { parseArgs } from 'node:util'
 import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { cliBootstrapMintCall, expectedPairedApiOrigin } from './api-token.js'
+import {
+	cliBootstrapMintCall,
+	expectedPairedApiOrigin,
+	isScopedApiToken,
+} from './api-token.js'
 import { deleteStoredApiToken, loadStoredApiToken } from './api-token-store.js'
 import {
 	describeCliCredential,
@@ -1916,20 +1920,16 @@ async function dispatch(
 			return await runAppCheck({
 				async guide(name, appId) {
 					const apiUrl = destination.apiUrl
-					const signal = AbortSignal.timeout(5000)
-					const token = await accessTokenForOpenApi({
+					// Optional guidance must never start or interrupt credential rotation.
+					const credential = resolveCliCredential({
 						tokenValues: tokenFlagValues(parsed.values),
-						fetchFn: (url, init) =>
-							fetch(url, {
-								...init,
-								signal: init?.signal
-									? AbortSignal.any([signal, init.signal])
-									: signal,
-							}),
 						apiUrl,
 						mcpUrl,
 						org,
 					})
+					const token = credential?.token ?? credential?.login?.accessToken
+					if (!token || !isScopedApiToken(token)) return undefined
+					const signal = AbortSignal.timeout(5000)
 					const { callOpenApiOperation } = await import('./open-api-client.js')
 					const response = await callOpenApiOperation({
 						operationId: 'packageAppGuide',
@@ -3283,7 +3283,6 @@ async function accessTokenForOpenApi(input: {
 	apiUrl: string
 	mcpUrl: string
 	org?: string
-	fetchFn?: typeof fetch
 }): Promise<string> {
 	const credential = resolveCliCredential({
 		tokenValues: input.tokenValues,
@@ -3294,7 +3293,6 @@ async function accessTokenForOpenApi(input: {
 	if (credential?.token) return credential.token
 	const { ensureOpenApiCredentials } = await import('./auth.js')
 	const session = await ensureOpenApiCredentials({
-		fetchFn: input.fetchFn,
 		mcpUrl: input.mcpUrl,
 		apiUrl: input.apiUrl,
 		...(input.org ? { org: input.org } : {}),

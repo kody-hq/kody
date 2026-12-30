@@ -61,15 +61,21 @@ export function analyzeSource(
 	let checker: ts.TypeChecker | undefined
 	function helperBody(identifier: ts.Identifier) {
 		if (!checker) {
-			const options = { noLib: true, noResolve: true, allowJs: true }
+			const options = { noLib: true, noResolve: true, allowJs: true, types: [] }
 			const host = t.createCompilerHost(options)
 			host.getSourceFile = () => file
 			checker = t.createProgram([name], options, host).getTypeChecker()
 		}
-		const declaration =
-			checker.getSymbolAtLocation(identifier)?.valueDeclaration
+		const symbol = checker.getSymbolAtLocation(identifier)
+		const declaration = symbol?.valueDeclaration
 		if (!declaration) return
-		if (t.isFunctionDeclaration(declaration)) return declaration.body
+		if (t.isFunctionDeclaration(declaration)) {
+			for (const candidate of symbol?.declarations ?? []) {
+				if (t.isFunctionDeclaration(candidate) && candidate.body)
+					return candidate.body
+			}
+			return
+		}
 		if (!t.isVariableDeclaration(declaration)) return
 		const value = declaration.initializer
 		if (value && (t.isArrowFunction(value) || t.isFunctionExpression(value)))
