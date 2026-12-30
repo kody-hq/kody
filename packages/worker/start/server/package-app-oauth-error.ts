@@ -1,3 +1,7 @@
+import * as Sentry from '@sentry/cloudflare'
+import { isNotFound, isRedirect } from '@tanstack/react-router'
+import { getErrorCauseChain } from '@kody-internal/shared/error-message.ts'
+import { wasSentryReported } from '../../src/app/sentry-reported-error.ts'
 import { html } from 'remix/html-template'
 import {
 	classifyRetryableD1Error,
@@ -33,17 +37,56 @@ function retryHref(request: Request, form?: FormData) {
 	return `${packageAppOauthPaths.authorize}?${params}`
 }
 
+// Error messages and custom fields can contain the full authorization URL.
+// Keep source locations from the original worker stacks, including wrapped reads.
+function reportFailure(error: unknown, method: string, cause: string | null) {
+	const frames = getErrorCauseChain(error)
+		.flatMap((entry) => {
+			if (!(entry instanceof Error) || !entry.stack) return []
+			return entry.stack
+				.split('\n')
+				.slice(entry.message.split('\n').length)
+				.filter((line) => /^\s+at [^?&#=\n]+:\d+:\d+\)?$/.test(line))
+		})
+		.slice(0, 24)
+	const diagnostic = new Error('Package app authorization failed')
+	if (error instanceof TypeError) diagnostic.name = 'TypeError'
+	if (error instanceof RangeError) diagnostic.name = 'RangeError'
+	if (error instanceof SyntaxError) diagnostic.name = 'SyntaxError'
+	diagnostic.stack = [diagnostic.toString(), ...frames].join('\n')
+	console.error(diagnostic.message, {
+		method,
+		cause: cause ?? 'unexpected',
+		attempts: readD1RetryAttempts(error),
+		stack: diagnostic.stack,
+	})
+	if (cause || wasSentryReported(error)) return
+	try {
+		Sentry.withScope((scope) => {
+			// The SDK can attach the current request independently of the error.
+			scope.addEventProcessor((event) => {
+				delete event.request
+				delete event.breadcrumbs
+				return event
+			})
+			Sentry.captureException(diagnostic, {
+				tags: { surface: 'package-app-oauth-authorize', method },
+			})
+		})
+	} catch {
+		// Reporting must not prevent the fallback document from rendering.
+	}
+}
+
 export function packageAppOauthError(
 	request: Request,
 	error: unknown,
 	form?: FormData,
 ) {
+	if (error instanceof Response || isRedirect(error) || isNotFound(error))
+		throw error
 	const cause = classifyRetryableD1Error(error)
-	console.error('Package app authorization failed', {
-		method: request.method,
-		cause: cause ?? 'unexpected',
-		attempts: readD1RetryAttempts(error),
-	})
+	reportFailure(error, request.method, cause)
 	const headers = new Headers({ 'Cache-Control': 'private, no-store' })
 	if (cause) headers.set('Retry-After', String(d1UnavailableRetryAfterSeconds))
 	const response = render(

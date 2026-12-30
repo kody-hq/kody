@@ -1,6 +1,8 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	resolve: vi.fn(),
+	capture: vi.fn(),
+	processor: vi.fn(),
 	limit: vi.fn(),
 	host: vi.fn(),
 	mutation: vi.fn(),
@@ -33,7 +35,15 @@ vi.mock('@tanstack/react-start/server', () => ({
 	setResponseHeader: state.header,
 	setResponseStatus: vi.fn(),
 }))
+vi.mock('@sentry/cloudflare', () => ({
+	captureException: state.capture,
+	withScope: (run: (scope: unknown) => void) =>
+		run({ addEventProcessor: state.processor }),
+}))
 vi.mock('@tanstack/react-router', () => ({
+	isRedirect: (value: unknown) =>
+		Boolean(value && typeof value === 'object' && 'redirect' in value),
+	isNotFound: () => false,
 	redirect: (options: unknown) => ({ redirect: options }),
 }))
 vi.mock('./request-env.ts', () => ({
@@ -241,6 +251,7 @@ test.each(['GET', 'POST'])(
 					'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.',
 				),
 			})
+			error.stack = 'Error: private-pkce\n    at lookup (worker.js:12:34)'
 			state.resolve.mockRejectedValue(error)
 			const response: Response =
 				method === 'POST'
@@ -279,7 +290,12 @@ test.each(['GET', 'POST'])(
 			expect(log.mock.calls).toEqual([
 				[
 					'Package app authorization failed',
-					{ method, cause: 'overloaded', attempts: null },
+					{
+						method,
+						cause: 'overloaded',
+						attempts: null,
+						stack: expect.stringContaining('at lookup (worker.js:12:34)'),
+					},
 				],
 			])
 		} finally {
@@ -291,13 +307,24 @@ test.each(['GET', 'POST'])(
 test('unexpected failures stay local and HEAD omits the body', async () => {
 	const log = vi.spyOn(console, 'error').mockImplementation(() => {})
 	try {
-		state.resolve.mockRejectedValue(new Error('private-detail'))
+		const failure = new TypeError('private-detail')
+		failure.stack =
+			'TypeError: private-detail\n    at authorize (worker.js:12:34)'
+		state.resolve.mockRejectedValue(failure)
 		for (const method of ['GET', 'HEAD']) {
 			const response: Response = await packageAppOauthAuthorizeDocument({
 				request: new Request(authorizeUrl, { method }),
 				next: vi.fn(),
 			})
 			expect(response.status).toBe(500)
+			const captured = state.capture.mock.lastCall?.[0] as Error
+			expect(captured.stack).toContain('at authorize (worker.js:12:34)')
+			expect(captured.stack).not.toContain('private-detail')
+			expect(JSON.stringify(log.mock.calls)).not.toContain('private-detail')
+			const scrub = state.processor.mock.lastCall?.[0]
+			expect(
+				scrub({ request: { url: 'private' }, breadcrumbs: ['private'] }),
+			).toEqual({})
 			expect(response.headers.has('Retry-After')).toBe(false)
 			const body = await response.text()
 			expect(body).not.toContain('private-detail')
@@ -318,4 +345,21 @@ test('expected validation responses pass through', async () => {
 			next: vi.fn(),
 		}),
 	).toBe(response)
+})
+
+test('preserves control flow thrown by the document renderer', async () => {
+	for (const signal of [
+		new Response(null, { status: 302, headers: { Location: '/login' } }),
+		{ redirect: { href: '/login' } },
+	]) {
+		await expect(
+			packageAppOauthAuthorizeDocument({
+				request: new Request(authorizeUrl),
+				next: async () => {
+					throw signal
+				},
+			}),
+		).rejects.toBe(signal)
+	}
+	expect(state.capture).not.toHaveBeenCalled()
 })
