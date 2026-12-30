@@ -303,8 +303,7 @@ function Application({ siteKey }: { siteKey: string | null }) {
 				<>
 					<h2>Apply now</h2>
 					<p css={{ marginTop: 'var(--spacing-sm)' }}>
-						Apply on your own, with a small team or as an agency. Approval is
-						instant.
+						Apply on your own, with a small team or as an agency.
 					</p>
 					<noscript>Please turn on JavaScript to apply.</noscript>
 					<form
