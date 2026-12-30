@@ -1,3 +1,4 @@
+import { withIncidentNote } from '@kody-internal/shared/active-incidents.ts'
 import { Buffer } from 'node:buffer'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 import {
@@ -40,6 +41,7 @@ type SseGuardFailureReason =
 	| 'unclean_stream_end'
 
 export type GuardLegacyLaneSseOptions = {
+	production?: boolean
 	diagnostics?: Pick<Console, 'info'>
 	limits?: Partial<SseGuardLimits>
 }
@@ -618,7 +620,7 @@ export function guardLegacyLaneSseResponse(
 		controller.close()
 	}
 
-	function finishStream(
+	async function finishStream(
 		controller: ReadableStreamDefaultController<Uint8Array>,
 	) {
 		if (cancelled) return
@@ -645,10 +647,14 @@ export function guardLegacyLaneSseResponse(
 			return
 		}
 
+		const message = options.production
+			? await withIncidentNote(ORPHANED_REQUEST_ERROR_MESSAGE)
+			: ORPHANED_REQUEST_ERROR_MESSAGE
+		if (cancelled) return
 		const frames: Array<Uint8Array> = []
 		let totalBytes = 0
 		for (const id of remaining) {
-			const encoded = encoder.encode(formatSseErrorFrame(id))
+			const encoded = encoder.encode(formatSseErrorFrame(id, message))
 			if (totalBytes + encoded.byteLength > limits.maxSyntheticOutputBytes) {
 				reportGuardDiagnostic(
 					'guard-sse-response-synthetic-limit',
@@ -705,7 +711,7 @@ export function guardLegacyLaneSseResponse(
 							tracker.feed(trailing)
 						}
 					}
-					finishStream(controller)
+					await finishStream(controller)
 					return
 				}
 				if (readResult.done) {
@@ -715,7 +721,7 @@ export function guardLegacyLaneSseResponse(
 							tracker.feed(trailing)
 						}
 					}
-					finishStream(controller)
+					await finishStream(controller)
 					return
 				}
 
@@ -752,13 +758,13 @@ export function guardLegacyLaneSseResponse(
 	})
 }
 
-function formatSseErrorFrame(id: string | number): string {
+function formatSseErrorFrame(id: string | number, message: string): string {
 	const payload = {
 		jsonrpc: '2.0' as const,
 		id,
 		error: {
 			code: -32603,
-			message: ORPHANED_REQUEST_ERROR_MESSAGE,
+			message,
 		},
 	}
 	return `event: message\ndata: ${JSON.stringify(payload)}\n\n`

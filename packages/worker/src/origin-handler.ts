@@ -1,3 +1,4 @@
+import { withIncidentNote } from '@kody-internal/shared/active-incidents.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
 	classifyRetryableD1Error,
@@ -896,13 +897,16 @@ async function peekMcpJsonRpcRequestIds(
 	}
 }
 
-function createMcpJsonRpcInternalError(id: string | number | null) {
+function createMcpJsonRpcInternalError(
+	id: string | number | null,
+	message: string,
+) {
 	return {
 		jsonrpc: '2.0' as const,
 		id,
 		error: {
 			code: -32603,
-			message: 'Internal error',
+			message,
 		},
 	}
 }
@@ -911,6 +915,7 @@ function createMcpProviderExceptionResponse(
 	error: unknown,
 	request: Request,
 	peek: McpJsonRpcPeek,
+	message: string,
 ) {
 	const overloaded = classifyRetryableD1Error(error) === 'overloaded'
 	const status = overloaded ? 503 : 500
@@ -928,10 +933,13 @@ function createMcpProviderExceptionResponse(
 		case 'unknown':
 			return withMcpCors(
 				request,
-				new Response(JSON.stringify(createMcpJsonRpcInternalError(null)), {
-					status,
-					headers: jsonHeaders,
-				}),
+				new Response(
+					JSON.stringify(createMcpJsonRpcInternalError(null, message)),
+					{
+						status,
+						headers: jsonHeaders,
+					},
+				),
 			)
 		case 'notifications':
 			// Notifications have a method but no id. JSON-RPC forbids a response body.
@@ -944,8 +952,8 @@ function createMcpProviderExceptionResponse(
 			)
 		case 'requests': {
 			const body = peek.batch
-				? peek.ids.map((id) => createMcpJsonRpcInternalError(id))
-				: createMcpJsonRpcInternalError(peek.ids[0]!)
+				? peek.ids.map((id) => createMcpJsonRpcInternalError(id, message))
+				: createMcpJsonRpcInternalError(peek.ids[0]!, message)
 			return withMcpCors(
 				request,
 				new Response(JSON.stringify(body), {
@@ -995,14 +1003,19 @@ function createOAuthProviderExceptionResponse(
 	)
 }
 
-function createProviderOwnedPathExceptionResponse(
+async function createProviderOwnedPathExceptionResponse(
+	env: Env,
 	error: unknown,
 	pathname: string,
 	request: Request,
 	mcpPeek: McpJsonRpcPeek,
 ) {
 	if (isMcpResourceOwnedPath(pathname)) {
-		return createMcpProviderExceptionResponse(error, request, mcpPeek)
+		const message =
+			env.SENTRY_ENVIRONMENT === 'production'
+				? await withIncidentNote('Internal error')
+				: 'Internal error'
+		return createMcpProviderExceptionResponse(error, request, mcpPeek, message)
 	}
 	return createOAuthProviderExceptionResponse(error, pathname)
 }
@@ -1427,6 +1440,7 @@ async function handleOriginAppFetch(
 			await discardUnreadRequestBody(request)
 		}
 		return createProviderOwnedPathExceptionResponse(
+			env,
 			error,
 			url.pathname,
 			request,
