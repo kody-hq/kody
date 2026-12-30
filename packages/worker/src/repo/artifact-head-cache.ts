@@ -2,6 +2,7 @@ import { cachified, createCacheEntry } from '@epic-web/cachified'
 import { deferWork } from '#worker/deferred-work.ts'
 import { createKvCachifiedCache } from '#worker/kv-cachified.ts'
 import {
+	getRequestContext,
 	memoizePerRequest,
 	recordServerTiming,
 } from '#worker/request-context.ts'
@@ -100,6 +101,10 @@ async function loadArtifactSourceHead(input: {
 	})
 }
 
+function artifactHeadMemoKey(repoId: string) {
+	return `artifact-head:${repoId}`
+}
+
 /**
  * Cached HEAD for `repoId`, resolved at most once per request. Falls back to
  * the live lookup when the KV binding is absent (unit tests, minimal envs).
@@ -114,7 +119,7 @@ export function resolveCachedArtifactSourceHead(
 ): Promise<ArtifactSourceHead> {
 	return memoizePerRequest({
 		request: options?.request,
-		key: `artifact-head:${repoId}`,
+		key: artifactHeadMemoKey(repoId),
 		load: () =>
 			recordServerTiming(
 				'artifacts-head',
@@ -151,7 +156,8 @@ function writeArtifactSourceHead(
  * the repo) or arrives late. When the live lookup fails or outlasts
  * `timeoutMs`, this throws so the caller reports the HEAD as unknown rather
  * than trusting a possibly stale cached commit; the cache write runs in the
- * background.
+ * background. Later cached reads in the same request reuse the live value, so
+ * they never race that write.
  */
 export async function resolveFreshArtifactSourceHead(
 	env: Env,
@@ -181,6 +187,10 @@ export async function resolveFreshArtifactSourceHead(
 		if (result === 'timeout') {
 			throw new Error('Artifacts HEAD lookup timed out')
 		}
+		getRequestContext()?.memo.set(
+			artifactHeadMemoKey(repoId),
+			Promise.resolve(result),
+		)
 		return result
 	} finally {
 		clearTimeout(timer)

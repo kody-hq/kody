@@ -7,7 +7,7 @@ import {
 	recordSkillRead,
 } from '#worker/package-registry/skill-read-events.ts'
 import { readAuthenticatedAppUser } from './authenticated-user.ts'
-import { loadPackagePage } from './package-page.ts'
+import { loadPackageFilesPage } from './package-files-page.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 
@@ -15,6 +15,7 @@ export async function packageSkillReadReceipt(
 	env: Env,
 	request: Request,
 	data: PackageFilesLoaderData,
+	installOrg?: string | null,
 ) {
 	const path = data.contentPath
 	if (
@@ -32,11 +33,12 @@ export async function packageSkillReadReceipt(
 		resourceRequest,
 	})
 	if (!user?.request.actor || !user.request.org.slug) return null
-	const page = await loadPackagePage({
+	const page = await loadPackageFilesPage({
 		env,
 		request,
 		username: data.username,
 		kodyId: data.kodyId,
+		installOrg,
 	})
 	if (
 		page.kind !== 'page' ||

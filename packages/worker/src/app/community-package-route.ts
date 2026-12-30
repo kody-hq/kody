@@ -1,6 +1,6 @@
 import type { PackagePageAccess } from './package-page.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { loadPackagePage } from '#app/package-page.ts'
+import { loadPackageFilesPage } from '#app/package-files-page.ts'
 import {
 	getCommunityPackageHref,
 	resolveCommunityPackageUrl,
@@ -150,14 +150,7 @@ async function resolveOwnerPackageFilesTarget(input: {
 	pathname: string
 	installOrg?: string | null
 }): Promise<CommunityFilesRouteTarget | null> {
-	const page = await loadPackagePage({
-		env: input.env,
-		request: input.request,
-		username: input.username,
-		kodyId: input.kodyId,
-		installOrg: input.installOrg,
-		includeManagementDetails: false,
-	})
+	const page = await loadPackageFilesPage(input)
 	if (page.kind === 'not_found') return null
 	// Files stay closed for no-access the same as unauthorized; the package
 	// home page already explains how to request a grant.

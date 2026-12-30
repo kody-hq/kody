@@ -134,6 +134,7 @@ export const loadPackageFiles = createServerFn({ method: 'GET' })
 				bindings,
 				request,
 				payload,
+				installOrg,
 			)
 			return {
 				kind: 'page' as const,
