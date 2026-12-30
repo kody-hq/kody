@@ -953,6 +953,7 @@ function createPackageAppErrorResponse(input: {
 							${html.raw`${renderErrorAgentPromptStaticHtml(
 								buildPackageAppErrorAgentPrompt({
 									kind: input.kind,
+									nextStep: message.nextStep,
 									packageName: input.packageName,
 									kodyId: input.kodyId,
 									path: requestPath,

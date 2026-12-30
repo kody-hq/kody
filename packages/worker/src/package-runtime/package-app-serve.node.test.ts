@@ -1502,9 +1502,14 @@ test('a depleted usage wallet links to the billed organization’s credit checko
 	)
 	const response = await serveHelloWorld({ kodyId: 'depleted-app' })
 	expect(response.status).toBe(429)
-	expect(await response.text()).toContain(
+	const page = await response.text()
+	expect(page).toContain(
 		'href="https://kody.codes/@app-team/-/credits">Buy credits',
 	)
+	expect(page).toMatch(
+		/<pre data-error-agent-prompt-text[^>]*>[^<]*Add credits at \/@app-team\/-\/credits/,
+	)
+	expect(page).not.toContain('check Account usage')
 })
 
 test('an app past the monthly include with no credits gets a 429 pause page, not a reported failure', async () => {
