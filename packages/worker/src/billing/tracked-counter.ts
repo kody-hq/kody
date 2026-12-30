@@ -26,6 +26,7 @@ export type UsageStop =
 
 export const nanosPerMicro = 1_000
 export const trackedWriteTimeoutMs = 10_000
+const fundingCacheTtlMs = 60_000
 const deliveryWindowMs = 60_000
 const replayChunkSize = 256
 
@@ -230,7 +231,11 @@ export class TrackedUsageCounter {
 		done: Promise<void>
 	}
 	private last?: Promise<void>
-	private checked?: { month: string; covered: number; allowanceCents: number }
+	private fundingCache?: {
+		month: string
+		fetchedAtMs: number
+		checkpoints: Array<Funding>
+	}
 
 	private readonly sql: SqlStorage
 	private readonly db: D1Database
@@ -285,15 +290,36 @@ export class TrackedUsageCounter {
 		}
 	}
 
+	private async loadFunding(
+		month: string,
+		force = false,
+	): Promise<{ checkpoints: Array<Funding>; cached: boolean }> {
+		const now = Date.now()
+		if (
+			!force &&
+			this.fundingCache?.month === month &&
+			now - this.fundingCache.fetchedAtMs < fundingCacheTtlMs
+		) {
+			return { checkpoints: this.fundingCache.checkpoints, cached: true }
+		}
+		const checkpoints = await funding(this.db, this.org, month)
+		if (checkpoints.length > 0) {
+			this.fundingCache = { month, fetchedAtMs: now, checkpoints }
+		} else {
+			this.fundingCache = undefined
+		}
+		return { checkpoints, cached: false }
+	}
+
 	private async persist(
 		month: string,
 		deltas: Array<TrackedDelta>,
 		replayFrom: number,
 	) {
-		const checkpoints = await funding(this.db, this.org, month)
-		const account = checkpoints[0]
+		let { checkpoints, cached } = await this.loadFunding(month)
+		let account = checkpoints[0]
 		if (!account) return
-		const row = reconcile(this.sql, month, checkpoints)
+		let row = reconcile(this.sql, month, checkpoints)
 		const recent: Array<string> = JSON.parse(row.recent)
 		const ids = new Set(recent)
 		// Serialized batches prune only chunks older than their first arrival's
@@ -335,16 +361,31 @@ export class TrackedUsageCounter {
 				billable += delta.nanos
 		}
 		if (!cost && !fetchCount) return this.checkpointIfNeeded(row, checkpoints)
-		const allowanceCents = allowanceFor(account, month)
-		const allowanceNanos = allowanceCents * nanosPerCent
-		const included = Math.max(0, allowanceNanos - row.covered)
-		const funds =
+		let allowanceCents = allowanceFor(account, month)
+		let allowanceNanos = allowanceCents * nanosPerCent
+		let included = Math.max(0, allowanceNanos - row.covered)
+		let funds =
 			billable > included ? available(this.sql, month, checkpoints) : 0
-		const covered = Math.min(
-			billable,
-			included + funds,
-			Math.max(0, capRemaining(account, row.cost + cost - billable)),
+		let capSpace = Math.max(
+			0,
+			capRemaining(account, row.cost + cost - billable),
 		)
+		if (
+			cached &&
+			((billable > included && funds < billable - included) ||
+				capSpace < billable)
+		) {
+			;({ checkpoints } = await this.loadFunding(month, true))
+			account = checkpoints[0]
+			if (!account) return
+			row = reconcile(this.sql, month, checkpoints)
+			allowanceCents = allowanceFor(account, month)
+			allowanceNanos = allowanceCents * nanosPerCent
+			included = Math.max(0, allowanceNanos - row.covered)
+			funds = billable > included ? available(this.sql, month, checkpoints) : 0
+			capSpace = Math.max(0, capRemaining(account, row.cost + cost - billable))
+		}
+		const covered = Math.min(billable, included + funds, capSpace)
 		row.covered += covered
 		row.cost += cost
 		if (recent.length >= replayChunkSize) {
@@ -372,13 +413,6 @@ export class TrackedUsageCounter {
 					covered - (billable - creditFetchNanos - legacyFetchNanos),
 				),
 			})
-		this.checked = account.legacyDebitMicro
-			? undefined
-			: {
-					month,
-					covered: row.covered,
-					allowanceCents,
-				}
 		await this.checkpointIfNeeded(row, checkpoints)
 	}
 
@@ -415,11 +449,23 @@ export class TrackedUsageCounter {
 				WHERE cost_nanos < excluded.cost_nanos OR covered_nanos < excluded.covered_nanos`)
 			.bind(this.org, row.month, row.cost, row.covered)
 			.run()
+		if (prior) {
+			prior.cost = Math.max(prior.cost, row.cost)
+			prior.covered = Math.max(prior.covered, row.covered)
+		} else {
+			checkpoints.push({
+				...account,
+				month: row.month,
+				cost: row.cost,
+				covered: row.covered,
+				paid: 0,
+			})
+		}
 	}
 
 	async snapshot(month: string): Promise<TrackedSnapshot> {
 		await this.last
-		const checkpoints = await funding(this.db, this.org, month)
+		const { checkpoints } = await this.loadFunding(month, true)
 		const account = checkpoints[0]
 		if (!account) return { cost: 0, covered: 0, allowanceCents: 0 }
 		const { cost, covered } = reconcile(this.sql, month, checkpoints)
@@ -454,24 +500,12 @@ export class TrackedUsageCounter {
 		}
 	}
 
-	async exhausted(
+	private checkExhausted(
 		at: string,
-		outboundFetch = false,
-	): Promise<UsageStop | null> {
-		await this.last
-		const month = at.slice(0, 7)
-		// Reconcile before the first admission after a cold start or restore.
-		if (this.checked?.month === month) {
-			const { cost, covered } = readMonth(this.sql, month)
-			const { allowanceCents } = this.checked
-			if (
-				cost < monthlyCreditCapNanos &&
-				covered >= this.checked.covered &&
-				covered < allowanceCents * nanosPerCent
-			)
-				return null
-		}
-		const checkpoints = await funding(this.db, this.org, month)
+		month: string,
+		outboundFetch: boolean,
+		checkpoints: Array<Funding>,
+	): UsageStop | null {
 		const account = checkpoints[0]
 		if (!account || at < account.startedAt) return null
 		const row = reconcile(this.sql, month, checkpoints)
@@ -485,12 +519,23 @@ export class TrackedUsageCounter {
 			return null
 		const allowanceCents = allowanceFor(account, month)
 		const allowanceNanos = allowanceCents * nanosPerCent
-		this.checked = account.legacyDebitMicro
-			? undefined
-			: { month, covered: row.covered, allowanceCents }
 		if (row.covered < allowanceNanos) return null
 		return available(this.sql, month, checkpoints) > 0
 			? null
 			: { kind: 'allowance', slug: account.slug, allowanceCents }
+	}
+
+	async exhausted(
+		at: string,
+		outboundFetch = false,
+	): Promise<UsageStop | null> {
+		await this.last
+		const month = at.slice(0, 7)
+		const { checkpoints, cached } = await this.loadFunding(month)
+		const stop = this.checkExhausted(at, month, outboundFetch, checkpoints)
+		if (!stop || !cached) return stop
+		// Never serve a cached stop: a wallet top-up or plan change should unblock immediately.
+		const fresh = await this.loadFunding(month, true)
+		return this.checkExhausted(at, month, outboundFetch, fresh.checkpoints)
 	}
 }

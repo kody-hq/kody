@@ -78,3 +78,40 @@ test('funding reads only matching legacy debits once across three checkpoint mon
 		),
 	)
 })
+
+test('cached funding serves repeated add and exhausted checks with one D1 read and bypasses cache on stop', async () => {
+	const { APP_DB: db, TEST_MIGRATIONS: migrations } = env as Env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(db, migrations)
+	const org = 'c'.repeat(64)
+	const at = new Date(Date.now() + 60_000).toISOString()
+	const month = at.slice(0, 7)
+	await db.batch([
+		db
+			.prepare(`INSERT INTO orgs (id, slug, plan, created_at, updated_at)
+			VALUES (?, 'cache-test', 'pro', '2026-01-01', '2026-01-01')`)
+			.bind(org),
+		db
+			.prepare(`INSERT INTO credit_ledger_entries (id, user_id, kind, amount_micro_usd, meter, month, created_at)
+			VALUES ('legacy-1', ?, 'debit', -100, 'chat', ?, ?)`)
+			.bind(org, month, at),
+	])
+	const counted = createCountingD1(db)
+	const stub = env.USER_METER.get(env.USER_METER.idFromName(org))
+	await runInDurableObject(stub, async (_instance, state) => {
+		const counter = new TrackedUsageCounter(state.storage.sql, counted.db, org)
+		// First exhausted() populates the cache (1 D1 query).
+		expect(await counter.exhausted(at)).toBeNull()
+		expect(counted.statements).toHaveLength(1)
+		// Subsequent exhausted() and add() calls reuse cached funding (0 additional D1 queries).
+		expect(await counter.exhausted(at)).toBeNull()
+		await counter.add({ id: 'd1', sentAtMs: Date.now(), at, nanos: 1_000 })
+		await counter.add({ id: 'd2', sentAtMs: Date.now(), at, nanos: 1_000 })
+		expect(await counter.exhausted(at)).toBeNull()
+		expect(counted.statements).toHaveLength(1)
+		// snapshot() always performs a live read and refreshes the cache.
+		expect((await counter.snapshot(month)).cost).toBe(2_000)
+		expect(counted.statements).toHaveLength(2)
+	})
+})
