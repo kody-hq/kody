@@ -31,9 +31,10 @@ Use `pnpm run dev` instead of `dev:ensure` for an interactive session. More:
 
 Run the affected [tests](./test-runners.md) and typechecks before committing.
 Use the [Ship plan](./fast-deploys.md#check-a-change-before-commit) for eligible
-changes. The [push hook](./setup/checks.md) selects related tests and Nightly
-Validate runs the complete matrix once a day. Use `pnpm run validate` for an
-explicit full local diagnostic.
+changes. The [push hook](./setup/checks.md) selects related tests. The full
+suite runs daily only when
+[Nightly Validate is enabled](./fast-deploys.md#temporary-build-only-mode). Use
+`pnpm run validate` for an explicit full local diagnostic.
 
 ### Trace a package check across the CLI and Worker
 

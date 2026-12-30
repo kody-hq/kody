@@ -51,6 +51,16 @@ permissions:
 # and set NX_SKIP_NX_CACHE so neither remote nor local Nx cache is used.
 env:
   CI: '1'
+  # Temporary cutover policy for trusted pushes and PRs. Only the repository
+  # switch can select this path. Manual, cold, fork and nightly runs stay normal.
+  VALIDATE_BUILD_ONLY: >-
+    ${{ vars.KODY_CI_MODE == 'build-only' && github.repository == 'kody-hq/kody'
+    && inputs.nightly != true && vars.VALIDATE_NO_CACHE != 'true' &&
+    ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+    (github.event_name == 'pull_request' && github.event.pull_request.base.ref
+    == 'main' && github.event.pull_request.head.repo.full_name ==
+    github.repository && github.event.pull_request.head.repo.fork == false)) &&
+    'true' || 'false' }}
   # Public signing keys only. Changing the allowlist also invalidates stamps.
   SHIP_BUILDER_KEYS: ${{ vars.SHIP_BUILDER_KEYS }}
   # Keep Nx evidence and local artifacts scoped to this job's checkout.
@@ -119,6 +129,7 @@ jobs:
       stamp_run_url:
         ${{ steps.main_lookup.outputs.stamp_run_url ||
         steps.lookup.outputs.stamp_run_url }}
+      build_only_tree: ${{ steps.build_only.outputs.tree }}
       builder_tree:
         ${{ steps.builder.outcome == 'success' && steps.builder.outputs.tree ||
         '' }}
@@ -168,6 +179,13 @@ jobs:
           EVENT_BEFORE: ${{ github.event.before }}
         run: node tools/ci/tested-tree.ts lookup
 
+      - name: Record the tree for a build without CI tests
+        id: build_only
+        if: env.VALIDATE_BUILD_ONLY == 'true'
+        run: |
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+          echo "Build only. Routine GitHub tests are paused for this change." >> "$GITHUB_STEP_SUMMARY"
+
       # Read the verifier from the merge base, never the proposed changes.
       # An unavailable key, tool or verifier leaves targeted checks selected.
       - name: Verify signed local Ship checks
@@ -178,7 +196,8 @@ jobs:
           github.event.pull_request.base.ref == 'main' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.event.pull_request.head.repo.fork == false &&
-          env.VALIDATE_NO_CACHE == 'false' && env.SHIP_BUILDER_KEYS != ''
+          env.VALIDATE_NO_CACHE == 'false' && env.VALIDATE_BUILD_ONLY != 'true'
+          && env.SHIP_BUILDER_KEYS != ''
         continue-on-error: true
         env:
           PR_REPO: ${{ github.event.pull_request.head.repo.full_name }}
@@ -193,6 +212,7 @@ jobs:
 
       - name: Choose affected platform checks
         id: paths
+        if: env.VALIDATE_BUILD_ONLY != 'true'
         continue-on-error: true
         env:
           # A PR synchronize event's before is its previous head. Leave it
@@ -302,7 +322,8 @@ jobs:
 
       - name: 🧾 Generated worker types
         if: &full_checks >-
-          ${{ !cancelled() && !needs.tested_tree.outputs.builder_tree }}
+          ${{ !cancelled() && !needs.tested_tree.outputs.builder_tree &&
+          !needs.tested_tree.outputs.build_only_tree }}
         run: pnpm run generate-types:check
 
       - name: 🌳 Generated Start route tree
@@ -509,7 +530,9 @@ jobs:
         run: pnpm run feature-map:check
 
       - name: 🗄️ Migrations
-        if: *full_checks
+        if:
+          &release_checks ${{ !cancelled() &&
+          !needs.tested_tree.outputs.builder_tree }}
         run: pnpm run migrations:check
         env:
           # Advisory open-PR migration prefix scan. Missing auth skips it and
@@ -517,7 +540,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
       - name: Check migration expand and contract
-        if: *full_checks
+        if: *release_checks
         run: node tools/ci/migration-contract.ts
 
       - name: 📚 Docs
@@ -543,7 +566,7 @@ jobs:
         run: pnpm run error-agent-prompt:check
 
       - name: 🛡️ Deploy guardrails
-        if: *full_checks
+        if: *release_checks
         run: pnpm run deploy-guardrails:check
 
       - name: 🧾 Workflow refs
@@ -578,7 +601,8 @@ jobs:
     needs: tested_tree
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      !needs.tested_tree.outputs.builder_tree && (needs.tested_tree.result ==
+      !needs.tested_tree.outputs.builder_tree &&
+      !needs.tested_tree.outputs.build_only_tree && (needs.tested_tree.result ==
       'success' || needs.tested_tree.result == 'skipped') && (github.event_name
       != 'pull_request' || github.event.pull_request.draft == false)
     steps:
@@ -978,7 +1002,8 @@ jobs:
     needs: tested_tree
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      !needs.tested_tree.outputs.builder_tree && (needs.tested_tree.result ==
+      !needs.tested_tree.outputs.builder_tree &&
+      !needs.tested_tree.outputs.build_only_tree && (needs.tested_tree.result ==
       'success' || needs.tested_tree.result == 'skipped') && (github.ref !=
       'refs/heads/main' || inputs.nightly) && (github.event_name !=
       'pull_request' || github.event.pull_request.draft == false) &&
@@ -1063,7 +1088,8 @@ jobs:
     needs: tested_tree
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      !needs.tested_tree.outputs.builder_tree && (needs.tested_tree.result ==
+      !needs.tested_tree.outputs.builder_tree &&
+      !needs.tested_tree.outputs.build_only_tree && (needs.tested_tree.result ==
       'success' || needs.tested_tree.result == 'skipped') && (github.event_name
       != 'pull_request' || github.event.pull_request.draft == false) &&
       needs.tested_tree.outputs.native != 'false'
@@ -1224,6 +1250,9 @@ jobs:
             exit 1
           fi
           skipped=$(jq -r 'keys - ["tested_tree"] | join(", ")' <<<"$NEEDS")
+          if [[ "$VALIDATE_BUILD_ONLY" == true ]]; then
+            echo "Build only. Reusing the matching archive without CI tests." >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "::notice title=Reused exact-tree verification::Skipped ${skipped}. Same tree passed ${STAMP_RUN_URL} ${PR_URL}."
           {
             echo "### 🌳 Reused exact-tree verification"
@@ -1297,7 +1326,7 @@ jobs:
       # A job GitHub never assigned a runner is reported as CI
       # infrastructure, not a code failure, and still fails the gate so an
       # unverified tree is never stamped or deployed.
-      - name: ✅ All checks passed
+      - name: ✅ Verify the selected release requirements
         id: passed
         if: needs.tested_tree.outputs.skip != 'true'
         env:
@@ -1319,7 +1348,7 @@ jobs:
       # Same-repo PRs only: fork PR tokens cannot write statuses, and the main
       # lookup also rejects fork heads and stamps not created by this workflow.
       # Production fallback is not a tree input; revalidate instead of stamping.
-      - name: 🌳 Stamp tested tree
+      - name: 🌳 Stamp tested tree or build-only receipt
         if: >-
           steps.passed.outcome == 'success' &&
           needs.static.outputs.skew_checked_base == 'true' && github.event_name

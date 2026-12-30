@@ -6,6 +6,31 @@ started cold. Keep the approval rules in
 [ship-pr](../../.agents/skills/ship-pr/SKILL.md) and the
 [production runbook](./production-deploy-operations.md).
 
+## Temporary build-only mode
+
+Set the repository Actions variable `KODY_CI_MODE` to `build-only` to pause
+routine GitHub tests on same-repo PRs to main and pushes to main. Keep running
+focused checks on the development machine before committing. This setting trusts
+the author to do that work even without a signing key. A regression missed
+locally can reach production.
+
+GitHub still builds the release, checks compatibility, runs migration and deploy
+safeguards, and rehearses changes to the release path. The required Validate job
+reports the selected policy. A `kody/built-tree` receipt can supply the exact
+archive under this policy only. It makes no claim about local tests. The
+unsigned desktop test matrix also pauses. Desktop publishing, fork checks,
+manual Validate runs and the merge queue keep their existing rules.
+`VALIDATE_NO_CACHE=true` takes precedence and restores normal checks.
+
+Remove `KODY_CI_MODE` to resume targeted checks. Runs already queued keep their
+original policy. Refresh open PRs with build-only receipts before merging under
+the normal policy. Main cannot reuse those receipts after the switch is off.
+
+Nightly Validate has a separate switch in GitHub Actions. While disabled, it
+cannot run on a schedule or by hand, so a nightly failure cannot trigger a new
+deploy freeze. Deploy still respects existing freezes. To resume the full suite,
+run `gh workflow enable nightly-validate.yml` in the GitHub checkout.
+
 ## Check a change before commit
 
 Local checks work without a signing key. Reusing the result on GitHub requires a
@@ -79,10 +104,12 @@ local evidence. Either change invalidates existing tree stamps. Set
 For other changes, run focused tests for the behavior and its callers before
 commit. Include affected typechecks, browser specs and any migration, native or
 release checks the change needs. Keep local-only work local. On push, the
-[hook](./setup/checks.md) selects related tests. The full suite runs once a day
-in Nightly Validate. Once a push is authorized, start review and GitHub checks
-together as soon as the change settles. Keep related edits in one reviewable PR
-when practical. Never hold a requested ship to fill a batch.
+[hook](./setup/checks.md) selects related tests. The full suite runs daily only
+when [Nightly Validate is enabled](#temporary-build-only-mode).
+
+Once a push is authorized, start review and GitHub checks together as soon as
+the change settles. Keep related edits in one reviewable PR when practical.
+Never hold a requested ship to fill a batch.
 
 For speculative work, check `pnpm run ship:status capacity --at "$queued_at"`.
 Use the original queue time. When 16 jobs are active, defer background starts
@@ -137,8 +164,9 @@ token and rechecks the checkout before publishing. It
 Cancel obsolete tasks on edits and refresh the plan if main moves. Leave the
 writer off for forks and unfamiliar code. Let GitHub start immediately. Missing
 credentials, a late result or an outage cost a cache hit. GitHub keeps the
-release gates and selects MCP, native and UI checks for relevant changes.
-Nightly Validate includes the full suites and live npm tests.
+release gates. Under the normal policy, it selects MCP, native and UI checks for
+relevant changes. When enabled, Nightly Validate includes the full suites and
+live npm tests.
 
 ## From the request to the page
 
@@ -177,7 +205,7 @@ can reject data that passed the previous rule on main.
 
 For an independent change, `testedBase` and `testedTree` identify the original
 run. `base` and `tree` identify the proposed merge. When they differ,
-`mainValidation` is `fresh`. Follow the targeted checks and build on main. An
+`mainValidation` is `fresh`. Follow the build and selected checks on main. An
 unexpected interaction can break main. Production waits for a successful
 Validate run and a verified archive for the combined tree.
 
@@ -197,7 +225,7 @@ Use the same reservation when `VALIDATE_NO_CACHE=true`. A fresh PR run still
 publishes a tested-tree stamp and release archive. If either is missing, rerun
 PR validation before merging. Require `Ready to ship` and an unexpired
 `reservedUntil`. When `mainValidation` is `fresh`, follow the fresh Validate run
-on main. With `reuse-if-matched`, a miss runs targeted checks. Investigate
+on main. With `reuse-if-matched`, a miss runs the current policy. Investigate
 `checkMain` after 60 seconds using the
 [main watchdog](../../tools/ci/main-validate-watchdog.ts). Avoid duplicate
 dispatches.

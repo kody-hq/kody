@@ -3,6 +3,7 @@ import { promisify } from 'node:util'
 import { assertCurrent, currentInputs, trustedOrigin } from './prepare.ts'
 import { projectedTree, recheckReason } from './ship-merge.ts'
 import {
+	buildStampContext,
 	findQueuePrStamp,
 	prStamps,
 	stampContext,
@@ -219,15 +220,19 @@ export function reviewState(
 	return null
 }
 
-function stampedRun(checks: Pull['statusCheckRollup']) {
+function stampedRun(checks: Pull['statusCheckRollup'], context = stampContext) {
 	return checks.find(
-		(check) => check.context === stampContext && check.state === 'SUCCESS',
+		(check) => check.context === context && check.state === 'SUCCESS',
 	)?.targetUrl
 }
 
-function greenRun(checks: Pull['statusCheckRollup'], url: string) {
+function greenRun(
+	checks: Pull['statusCheckRollup'],
+	url: string,
+	context = stampContext,
+) {
 	return (
-		stampedRun(checks) === url &&
+		stampedRun(checks, context) === url &&
 		checks.some(
 			(check) =>
 				check.name === '✅ Validate' &&
@@ -248,6 +253,10 @@ export async function mergeEvidence(
 	api = github,
 ) {
 	const { head, base } = inputs
+	const buildOnly =
+		variables.KODY_CI_MODE?.toLowerCase() === 'build-only' &&
+		variables.VALIDATE_NO_CACHE?.toLowerCase() !== 'true'
+	const context = buildOnly ? buildStampContext : stampContext
 	const tree = projectedTree(cwd, base, head)
 	const git = (...args: Array<string>) =>
 		execFileSync('git', ['--no-replace-objects', ...args], {
@@ -263,6 +272,7 @@ export async function mergeEvidence(
 	async function proof(testedBase: string, testedTree: string) {
 		const description = treeStampDescription({
 			builderKeys: variables.SHIP_BUILDER_KEYS,
+			buildOnly,
 			tree: testedTree,
 			baseTree: git('rev-parse', testedBase + '^{tree}'),
 			githubTree: git('rev-parse', testedTree + ':.github'),
@@ -286,6 +296,7 @@ export async function mergeEvidence(
 			tree,
 			testedTree,
 			testedBase,
+			context,
 			run: stamp.runUrl,
 			description,
 			mainValidation:
@@ -300,13 +311,13 @@ export async function mergeEvidence(
 
 	// The branch point and the current PR base can both differ from the
 	// parent GitHub checked. Only use the run for this PR and this head.
-	const url = stampedRun(checks)
+	const url = stampedRun(checks, context)
 	const runId = URL.parse(url ?? '')?.pathname.match(/\/runs\/(\d+)$/)?.[1]
 	if (
 		!url ||
 		!runId ||
 		url !== 'https://github.com/' + repository + '/actions/runs/' + runId ||
-		!greenRun(checks, url)
+		!greenRun(checks, url, context)
 	)
 		return exact
 	const run = await read<{
@@ -328,10 +339,10 @@ export async function mergeEvidence(
 	// Actions can report the branch point as pull_requests[].base.sha.
 	// Locate the stamped first-parent tree in main's history. The full
 	// stamp, run, gate and archive still have to pass proof() below.
-	const stamps = await prStamps(repository, head, read)
+	const stamps = await prStamps(repository, head, read, context)
 	const stamp = stamps.find((item) => item.target_url === url)
 	const baseTree = stamp?.description?.match(
-		/^v1 tree=[a-f0-9]{40} base=([a-f0-9]{40}) inputs=[a-f0-9]{16}$/,
+		/^(?:build-)?v1 tree=[a-f0-9]{40} base=([a-f0-9]{40}) inputs=[a-f0-9]{16}$/,
 	)?.[1]
 	if (!baseTree) return exact
 	const fork = git('merge-base', head, base)
@@ -395,7 +406,7 @@ export async function checkReadiness(pr: number, highRisk: boolean) {
 		'api',
 		`repos/${repository}/actions/variables?per_page=100`,
 		'--jq',
-		'if .total_count > 100 then error("too many variables") else [.variables[] | select(.name=="VALIDATE_RUNNER" or .name=="CI_RUNNER" or .name=="VALIDATE_NO_CACHE" or .name=="SHIP_BUILDER_KEYS") | {key:.name,value:.value}] | from_entries end',
+		'if .total_count > 100 then error("too many variables") else [.variables[] | select(.name=="VALIDATE_RUNNER" or .name=="CI_RUNNER" or .name=="VALIDATE_NO_CACHE" or .name=="KODY_CI_MODE" or .name=="SHIP_BUILDER_KEYS") | {key:.name,value:.value}] | from_entries end',
 	])
 	const evidence = await mergeEvidence(
 		cwd,
@@ -424,7 +435,7 @@ export async function checkReadiness(pr: number, highRisk: boolean) {
 	if (changed) return blocked(changed)
 	if (
 		evidence.testedBase !== inputs.base &&
-		!greenRun(after.statusCheckRollup, evidence.run)
+		!greenRun(after.statusCheckRollup, evidence.run, evidence.context)
 	)
 		return blocked('The checked PR run changed. Repeat readiness.')
 	return {
@@ -437,6 +448,8 @@ export async function checkReadiness(pr: number, highRisk: boolean) {
 		run: evidence.run,
 		mainValidation: evidence.mainValidation,
 		description: evidence.description,
+		validation:
+			evidence.context === buildStampContext ? 'build-only' : 'tested',
 		checkedAt: new Date().toISOString(),
 	}
 }

@@ -23,6 +23,14 @@ const key = {
 const description = treeStampDescription(key)
 const runUrl = `${serverUrl}/${repository}/actions/runs/42`
 
+test('the normal policy never uses a build-only stamp', () => {
+	const built = treeStampDescription({ ...key, buildOnly: true })
+	expect(built).toMatch(/^build-v1 /)
+	expect(built).not.toBe(description)
+	expect(built.length).toBeLessThanOrEqual(140)
+	expect(treeStampDescription({ ...key, buildOnly: false })).toBe(description)
+})
+
 type LookupOverrides = {
 	parents?: Array<string>
 	mergedAt?: string | null

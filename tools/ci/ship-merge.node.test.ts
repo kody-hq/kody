@@ -7,6 +7,7 @@ import { agentEnvironment } from './prepare.ts'
 import { projectedTree, recheckReason } from './ship-merge.ts'
 import { mergeEvidence, repository } from './ship-readiness.ts'
 import {
+	buildStampContext,
 	findTestedTreeStamp,
 	stampContext,
 	treeStampDescription,
@@ -135,6 +136,55 @@ function fixture(cwd: string, changes?: Record<string, string>) {
 		root,
 	}
 }
+
+test('build-only receipts cover the exact release and expire when tests resume', async () => {
+	using dir = mkdtempDisposableSync(join(tmpdir(), 'ship-build-only-'))
+	const { head, base, tree, stamp, api, squash, advance } = fixture(dir.path)
+	const tested = stamp.description
+	const built = tested.replace(/^v1 /, 'build-v1 ')
+	const mode = { KODY_CI_MODE: 'build-only' }
+	const proof = (variables: Record<string, string>, current = base) =>
+		mergeEvidence(
+			dir.path,
+			7,
+			{ base: current, head },
+			[{ ...status, context: buildStampContext }, gate],
+			variables,
+			api,
+		)
+	const lookup = (description: string) =>
+		findTestedTreeStamp({
+			repository,
+			serverUrl: 'https://github.com',
+			sha: squash,
+			parents: [base],
+			before: base,
+			tree,
+			description,
+			api,
+		})
+	stamp.context = buildStampContext
+	stamp.description = built
+	expect(await proof(mode)).toMatchObject({
+		ok: true,
+		tree,
+		context: buildStampContext,
+	})
+	expect(await lookup(built)).toMatchObject({ skip: true })
+	expect(await lookup(tested)).toMatchObject({ skip: false })
+	expect(await proof({})).toMatchObject({ ok: false })
+	expect(await proof({ ...mode, VALIDATE_NO_CACHE: 'true' })).toMatchObject({
+		ok: false,
+	})
+	const moved = advance({ 'elsewhere.md': 'another PR' })
+	expect(await proof(mode, moved)).toMatchObject({
+		ok: true,
+		mainValidation: 'fresh',
+	})
+	stamp.context = stampContext
+	expect(await proof(mode)).toMatchObject({ ok: false })
+	expect(await lookup(built)).toMatchObject({ skip: false })
+})
 
 test('an unrelated advance keeps the checked head eligible but requires fresh main validation', async () => {
 	using dir = mkdtempDisposableSync(join(tmpdir(), 'ship-evidence-'))

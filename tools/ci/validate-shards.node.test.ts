@@ -7,7 +7,11 @@ import { expect, test } from 'vitest'
 import { parse } from 'yaml'
 import { binariesPlan } from '../../packages/desktop/scripts/binaries-plan.cjs'
 import { unitJobResult } from './run-unit-job.ts'
-import { classifyValidateNeeds, type Needs } from './validate-gate-verdict.ts'
+import {
+	classifyValidateNeeds,
+	renderVerdict,
+	type Needs,
+} from './validate-gate-verdict.ts'
 
 type Step = {
 	name?: string
@@ -113,7 +117,7 @@ test('switching a PR to draft cancels stale runs, and marking it ready restarts 
 			event_name: 'pull_request',
 			event: { pull_request: { draft } },
 		}
-		expect(evaluate(plan!.if!, { github })).toBe(!draft)
+		expect(evaluate(plan!.if!, { github, vars: {} })).toBe(!draft)
 	}
 	for (const unchanged of [undefined, 'false', 'true']) {
 		const needs = { plan: { outputs: { unchanged } } }
@@ -439,6 +443,183 @@ test('builder verification uses main policy and is opt-in for same-repo PRs only
 			}),
 		).toBe(outcome === 'success' ? tree : '')
 	}
+})
+
+test('build only is opt-in for trusted automatic changes and leaves manual and nightly checks available', () => {
+	const repository = 'kody-hq/kody'
+	const pr = {
+		repository,
+		event_name: 'pull_request',
+		event: {
+			pull_request: {
+				draft: false,
+				base: { ref: 'main' },
+				head: { repo: { full_name: repository, fork: false } },
+			},
+		},
+	}
+	const main = { repository, event_name: 'push', ref: 'refs/heads/main' }
+	const enabled = { KODY_CI_MODE: 'build-only' }
+	const desktop = workflow('desktop-binaries').jobs.plan!
+	for (const [github, vars, expected] of [
+		[pr, enabled, true],
+		[main, enabled, true],
+		[pr, {}, false],
+		[pr, { KODY_CI_MODE: 'other' }, false],
+		[main, { ...enabled, VALIDATE_NO_CACHE: 'true' }, false],
+		[{ ...main, ref: 'refs/heads/other' }, enabled, false],
+		[{ ...main, event_name: 'workflow_dispatch' }, enabled, false],
+		[{ ...main, event_name: 'merge_group' }, enabled, false],
+		[{ ...pr, repository: 'other/repo' }, enabled, false],
+		...[
+			{ full_name: repository, fork: true },
+			{ full_name: 'other/repo', fork: false },
+			null,
+		].map(
+			(repo) =>
+				[
+					{
+						...pr,
+						event: {
+							pull_request: { ...pr.event.pull_request, head: { repo } },
+						},
+					},
+					enabled,
+					false,
+				] as const,
+		),
+	] as const) {
+		const context = { github, vars, inputs: { nightly: false } }
+		expect(evaluate(env.VALIDATE_BUILD_ONLY!, context)).toBe(String(expected))
+		expect(evaluate(desktop.if!, context)).toBe(!expected)
+		expect(
+			evaluate(env.VALIDATE_BUILD_ONLY!, {
+				...context,
+				inputs: { nightly: true },
+			}),
+		).toBe('false')
+	}
+})
+
+test('build only runs the release, keeps its safeguards and rejects missing evidence', () => {
+	const tree = 'a'.repeat(40)
+	const needs: Needs = Object.fromEntries(
+		(jobs.validate!.needs as Array<string>).map((id) => [
+			id,
+			{ result: 'skipped' },
+		]),
+	)
+	needs.tested_tree = {
+		result: 'success',
+		outputs: { skip: 'false', build_only_tree: tree },
+	}
+	needs.static = {
+		result: 'success',
+		outputs: {
+			release_tree: tree,
+			skew_checked_base: 'true',
+			deploy_rehearsal_required: 'false',
+		},
+	}
+	const context = {
+		needs,
+		inputs: { nightly: false },
+		github: { event_name: 'push', ref: 'refs/heads/main' },
+		steps: { worker_bundles: { outcome: 'success' } },
+	}
+	const selected = Object.entries(jobs)
+		.filter(
+			([, job]) => job.needs === 'tested_tree' && evaluate(job.if!, context),
+		)
+		.map(([id]) => id)
+	expect(selected).toEqual(['static'])
+	const steps = jobs.static!.steps
+	function expectEnabled(step: Step | undefined, label: string) {
+		if (!step?.if || evaluate(step.if, context) !== true)
+			throw new Error(`Release safeguard ${label} is missing or disabled`)
+	}
+	for (const id of ['worker_bundles', 'worker_skew', 'deploy_rehearsal_filter'])
+		expectEnabled(
+			steps.find((step) => step.id === id),
+			id,
+		)
+	for (const command of [
+		'pnpm run migrations:check',
+		'node tools/ci/migration-contract.ts',
+		'pnpm run deploy-guardrails:check',
+		'pnpm run audit:prod',
+	])
+		expectEnabled(
+			steps.find((step) => step.run === command),
+			command,
+		)
+	expectEnabled(
+		steps.find((step) => String(step.with?.name).startsWith('worker-release-')),
+		'Worker release upload',
+	)
+	expect(
+		evaluate(
+			steps.find((step) => step.run === 'pnpm run docs:check')!.if!,
+			context,
+		),
+	).toBe(false)
+	const pr = { event: 'pull_request', isForkPr: false, buildOnly: true }
+	const main = { event: 'push', ref: 'refs/heads/main', buildOnly: true }
+	for (const opts of [pr, main]) {
+		expect(classifyValidateNeeds(needs, opts).verdict).toBe('pass')
+		for (const id of [...Object.keys(needs), 'future_check']) {
+			expect(
+				classifyValidateNeeds(
+					{ ...needs, [id]: { ...needs[id], result: 'failure' } },
+					opts,
+				).verdict,
+			).toBe('fail')
+		}
+	}
+	for (const opts of [
+		{ ...pr, buildOnly: false },
+		{ ...pr, isForkPr: true },
+		{ ...pr, nightly: true },
+		{ ...main, ref: 'refs/heads/other' },
+		{ ...main, event: 'workflow_dispatch' },
+	])
+		expect(classifyValidateNeeds(needs, opts).verdict).toBe('fail')
+	for (const change of [
+		{ skew_checked_base: 'false' },
+		{ release_tree: 'b'.repeat(40) },
+		{ deploy_rehearsal_required: 'true' },
+	]) {
+		expect(
+			classifyValidateNeeds(
+				{
+					...needs,
+					static: {
+						result: 'success',
+						outputs: { ...needs.static.outputs, ...change },
+					},
+				},
+				pr,
+			).verdict,
+		).toBe('fail')
+	}
+	expect(
+		classifyValidateNeeds({ ...needs, checks: undefined }, pr).verdict,
+	).toBe('fail')
+	expect(
+		classifyValidateNeeds(
+			{
+				...needs,
+				tested_tree: { result: 'success', outputs: { skip: 'false' } },
+			},
+			pr,
+		).verdict,
+	).toBe('fail')
+	needs.static.outputs!.deploy_rehearsal_required = 'true'
+	needs.deploy_rehearsal = { result: 'success' }
+	const result = classifyValidateNeeds(needs, pr)
+	expect(result.verdict).toBe('pass')
+	expect(renderVerdict(result).summary).toContain('GitHub tests were skipped')
+	expect(renderVerdict(result).summary).not.toContain('All checks passed')
 })
 
 test('signed checks keep the release build, skew validation, upload and required gate', () => {
