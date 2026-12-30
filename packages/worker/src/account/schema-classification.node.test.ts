@@ -40,8 +40,8 @@ const appTablesWithSeparateLifecycles = [
 	'guest_claim_codes',
 	'marketing_consent_outbox',
 	'newsletter_signups',
-	// Public partner applications belong to applicants, including people without accounts.
-	'partner_applications',
+	// The program pins the private organization independently of applicant accounts.
+	'partner_program',
 	'oauth_authorization_code_claims',
 	'package_app_oauth_codes',
 	'package_app_oauth_grants',

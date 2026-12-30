@@ -180,3 +180,27 @@ test('honeypot, invalid submissions and throttled requests never create a partne
 	expect((await submit({})).error).toContain('Too many')
 	expect((await listPartnerApplications(db, null)).applications).toEqual([])
 })
+
+test('an active enrollment lease asks the signed-in applicant to retry', async () => {
+	const { submit, register, sqlite, access } = setup()
+	register()
+	await submit()
+	sqlite
+		.prepare('UPDATE partner_applications SET accepting_at = ?')
+		.run(new Date().toISOString())
+	expect((await submit({}, person)).error).toContain('try again')
+	expect(access()).toEqual(none)
+})
+
+test('an existing unverified member gets verification instructions before confirming', async () => {
+	const { submit, register, sqlite, access } = setup()
+	register(false)
+	await submit({}, person)
+	expect(send.mock.calls[0]?.[0].message.text).toContain('verify it')
+	expect(access()).toEqual(none)
+	sqlite.exec(
+		'UPDATE users SET email_verified_at = CURRENT_TIMESTAMP WHERE id=2',
+	)
+	await submit({}, person)
+	expect(access()).toEqual(accepted)
+})

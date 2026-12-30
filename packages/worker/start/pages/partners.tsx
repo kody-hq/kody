@@ -360,7 +360,8 @@ function Application({
 					<h2>We received your application</h2>
 					<p>
 						We sent you an email. If you still need a Kody account, check your
-						inbox for an invitation to sign up.
+						inbox for an invitation to sign up. Already have an account? Make
+						sure your email is verified.
 					</p>
 					<Button href="/docs">Explore the docs</Button>
 				</div>

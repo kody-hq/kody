@@ -24,7 +24,7 @@ const messages = {
 		subject: 'Confirm your Kody Partners application',
 		body: [
 			'Thanks for your interest in Kody Partners!',
-			'To confirm, sign in with this email address and submit the form on the Partners page. We’ll add you to the organization and turn on Chat.',
+			'To confirm, sign in with this email address, verify it if needed, then submit the form on the Partners page. We’ll add you to the organization and turn on Chat.',
 			'If you didn’t apply, you can ignore this email.',
 		],
 		label: 'Sign in to Kody',

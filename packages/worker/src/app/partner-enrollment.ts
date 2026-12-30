@@ -83,12 +83,13 @@ export async function acceptPartner(
 				id: 'chat',
 				enabled: true,
 			})
-			await db
+			const finalized = await db
 				.prepare(
 					`UPDATE partner_applications SET accepted_at = ?,accepting_at = NULL WHERE email = ? AND person_id = ? AND accepting_at = ?`,
 				)
 				.bind(new Date().toISOString(), partner.email, personId, lease)
 				.run()
+			if (!finalized.meta.changes) return false
 		} catch (error) {
 			await db
 				.prepare(

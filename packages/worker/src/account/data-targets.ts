@@ -234,6 +234,11 @@ export function getAccountExportExcludedD1Surfaces(): Array<{
  */
 
 export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
+	{
+		kind: 'user_columns',
+		table: 'partner_applications',
+		columns: ['person_id'],
+	},
 	{ kind: 'user_id', table: 'api_tokens' },
 	{ kind: 'user_id', table: 'mcp_event_subscriptions' },
 	{ kind: 'user_id', table: 'mcp_tasks' },

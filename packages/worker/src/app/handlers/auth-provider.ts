@@ -77,6 +77,7 @@ import { getAvailableUsernameFromBase } from '#worker/identity/generated-usernam
 import { normalizeEmail } from '#worker/identity/normalize-email.ts'
 import { getCallbackRedirectUri } from '#worker/identity/oauth-provider-redirect.ts'
 import { recordOnboardingFunnelEvent } from '#worker/identity/onboarding-funnel.ts'
+import { acceptInvitedPartner } from '#app/partner-enrollment.ts'
 import { onEmailVerified } from '#worker/identity/email-verified.ts'
 import { unusablePasswordHash } from '#worker/identity/usable-password.ts'
 import { usernameFromEmail } from '#worker/identity/username.ts'
@@ -807,6 +808,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 						env,
 						stableUserId: existingUser.stable_user_id,
 					})
+					await acceptInvitedPartner(env, existingUser.stable_user_id)
 				}
 				if ((stamped.meta.changes ?? 0) !== 1) {
 					await env.APP_DB.prepare(

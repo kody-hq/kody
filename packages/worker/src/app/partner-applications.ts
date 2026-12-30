@@ -65,7 +65,12 @@ export async function applyForPartnership(
 		)
 		.run()
 	if (ownsEmail && personId) {
-		await acceptPartner(env, personId, email)
+		if (!(await acceptPartner(env, personId, email))) {
+			return {
+				error:
+					'We couldn’t finish your enrollment. Please try again in a few minutes.',
+			}
+		}
 	} else {
 		await notifyPartner(env, email, member ? 'confirm' : 'signup')
 	}
