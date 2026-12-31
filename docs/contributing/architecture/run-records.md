@@ -354,6 +354,44 @@ otherwise.
 - Export section `run_records`; deletion `clearAll` (every table, then schema).
 - Run records are excluded from `storage_bytes`: history, not content.
 
+### Package build history
+
+[`Builds`](../../../packages/worker/src/app/builds.ts) reads the owner's
+workflow projections. The engine marks built-in checks and publishes at
+dispatch. A user-defined workflow with the same name gets no build marker. Each
+progress update records a sequenced phase, time and message in `build_events`.
+Explicit local and context builds start before publish. Their `build_uploads`
+rows follow the same 90-day retention as completed workflows. A successful
+upload links to the publish for that package, source and commit. Deleting either
+kind of build cascades to its own events.
+
+A scoped HTTP response streams newline-delimited JSON. The browser holds one
+subscription per visible page, resumes after its last sequence and renews access
+on reconnect. A change wakes the waiting read. History uses an opaque revision
+so quiet builds don't need a separate connection per row. An idle read returns
+after eight seconds. The server ends the stream after 64 frames or when a read
+crosses the 20-second authorization window. The client drops the connection when
+the browser goes offline. A 35-second timeout covers a connection that stops
+responding without closing.
+
+The sandbox forwards console batches through a host callback. Artifact workers
+and compiler batches report their results as they finish. The CLI can write
+output with the build's upload ticket. For a provider, `build_provider_routes`
+temporarily maps that ticket's ID to its dispatching workflow. A context sends
+signed `run.log` frames to its committed lease. Neither client chooses the
+workflow that receives the lines. A log delivery failure cannot fail a publish.
+
+The
+[build permission tests](../../../packages/worker/src/app/builds.workers.test.ts)
+cover workspace membership, package reads, publish and cancellation permissions
+and access to private output. Only `job:read` viewers receive live output and
+completed attempts. The journal caps each build at 1 MiB with a minimum charge
+of 256 bytes per line. The retention alarm clears output after one day but
+preserves the line count and sequence for links. Public phase summaries never
+contain console text. An upload can still report progress after its private
+output fills the journal. The completed view also reads the one-day check result
+and any logs retained on the attempt, skipping duplicates.
+
 ## RunLog authority
 
 `RunLog` is the sole runtime authority for workflow lifecycle, idempotency, list
@@ -399,7 +437,8 @@ newest 5,000 rows; not exported.
 
 Export pages dedicated state after runs and ledger (`exportRuns` phases: run-id
 cursor, `invocation-ledger:`, `workflow-projections:`, `job-run-observability:`,
-`package-run-successes:`, `activation-milestones:`); older cursors stay valid.
+`package-run-successes:`, `activation-milestones:`, `skill-reads:` and
+`build-events:`). Older cursors stay valid.
 
 ### Admin insights RunLog reads
 

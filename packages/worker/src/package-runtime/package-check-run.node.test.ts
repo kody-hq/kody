@@ -228,7 +228,9 @@ test('a check run stores the full result in R2 under the run id and keeps only a
 	expect(outcome.progress.map((entry) => entry.phase)).toEqual([
 		'prepare',
 		'checks',
+		'checks_summary',
 		'finish',
+		'checks_failed',
 	])
 	// Every heavy phase ran in its own throwaway isolate.
 	expect(outcome.isolateNames.length).toBeGreaterThanOrEqual(2)

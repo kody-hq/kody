@@ -1,3 +1,14 @@
+import type { CheckBatch } from '#worker/run-records/build-output.ts'
+import type {
+	CheckTask,
+	CheckTaskStatus,
+} from '#worker/run-records/build-progress.ts'
+import {
+	noTypecheckTargetsMessage,
+	sourceFilesNotTypecheckedMessage,
+	noBundleTargetsMessage,
+	deferredBundleCheckMessage,
+} from '#universal/package-check-coverage.ts'
 import { assetBuildScript } from '@kody-internal/shared/publish-assets.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -1196,16 +1207,6 @@ async function collectReachableTypecheckSourceFiles(input: {
 	return Array.from(paths).sort((left, right) => left.localeCompare(right))
 }
 
-/**
- * Without a package tsconfig.json, publish checks only the callable
- * default-export contract. Existing packages were published without source
- * diagnostics and Kody's ambient types (`kody:runtime` results are `unknown`,
- * no Node built-in types) would fail most of them, so full source typecheck
- * is opted into by shipping the tsconfig the author's editor already uses.
- */
-const sourceFilesNotTypecheckedMessage =
-	'Package source files, including package.json exports, are not typechecked: add a root tsconfig.json to typecheck every TypeScript file reachable from exports, jobs, and subscription handlers.'
-
 function getPackageTypecheckDiagnostics(input: {
 	targets: Array<PackageTypecheckTarget>
 	/**
@@ -1344,7 +1345,7 @@ function formatBundleCheckMessage(input: {
 			.join(', ')}.`
 	}
 	if (input.targetCount === 0) {
-		return 'Package defines no app entry, exports, jobs, or subscriptions to bundle.'
+		return noBundleTargetsMessage
 	}
 	return `Resolved ${input.targetCount} package target(s) for bundling.`
 }
@@ -1354,8 +1355,7 @@ function formatBundleCheckMessage(input: {
  * importable / app targets as published artifacts. Check-time esbuild is
  * skipped so a multi-export publish does not pay for bundling twice.
  */
-export const deferredBundleCheckMessage =
-	'Bundle validation deferred to published artifact rebuild.'
+export { deferredBundleCheckMessage }
 
 const lintPassedMessage =
 	'Lint passed: no removed invocation forms and no ambient `storage` imports from `kody:runtime`.'
@@ -1621,7 +1621,14 @@ async function runPackageTypecheckLanguageServiceLocal(input: {
 	}
 }
 
-async function mapPool<T, R>(
+type CheckBatchObserver = (
+	batch: CheckBatch,
+	result: { ok: boolean; message: string },
+) => Promise<void>
+
+async function runCheckBatches<T, R extends { ok: boolean; message: string }>(
+	kind: CheckBatch['kind'],
+	onBatch: CheckBatchObserver | undefined,
 	items: ReadonlyArray<T>,
 	concurrency: number,
 	mapper: (item: T) => Promise<R>,
@@ -1638,7 +1645,10 @@ async function mapPool<T, R>(
 			const item = items[index]
 			if (item === undefined) return
 			try {
-				results[index] = await mapper(item)
+				const result = await mapper(item)
+				results[index] = result
+				if (onBatch && items.length > 1)
+					await onBatch({ kind, index: index + 1, total: items.length }, result)
 			} catch (error) {
 				failures.push(error)
 			}
@@ -1663,6 +1673,7 @@ function platformFailureOrigin(
 }
 
 async function runChunkedBundleValidation(input: {
+	onBatch?: CheckBatchObserver
 	runner: IsolatedCheckPhaseRunner
 	stagingKey: string
 	baseUrl: string
@@ -1680,7 +1691,9 @@ async function runChunkedBundleValidation(input: {
 	// Each chunk runs in its own throwaway isolate. Cap how many of those
 	// isolates one check request starts together so a many-export package
 	// cannot stampede Durable Object capacity.
-	const outcomes = await mapPool(
+	const outcomes = await runCheckBatches(
+		'bundle',
+		input.onBatch,
 		chunks,
 		isolatedBundleChunkConcurrency,
 		(bundleTargets) =>
@@ -1712,6 +1725,7 @@ async function runChunkedBundleValidation(input: {
  * own throwaway isolate.
  */
 async function runChunkedTypecheck(input: {
+	onBatch?: CheckBatchObserver
 	runner: IsolatedCheckPhaseRunner
 	stagingKey: string
 	userId: string
@@ -1733,7 +1747,9 @@ async function runChunkedTypecheck(input: {
 			typecheckTargets: input.targets,
 		})
 	}
-	const outcomes = await mapPool(
+	const outcomes = await runCheckBatches(
+		'typecheck',
+		input.onBatch,
 		chunks,
 		isolatedBundleChunkConcurrency,
 		(typecheckTargets) =>
@@ -1940,6 +1956,9 @@ export async function runRepoChecks(input: {
 	 * name the step if the isolate hits its memory or CPU limit.
 	 */
 	onStep?: (step: RepoCheckStep) => Promise<void>
+	onCheckBatch?: CheckBatchObserver
+	onCheckTask?: (task: CheckTask, status: CheckTaskStatus) => Promise<void>
+	onCheckResults?: (results: ReadonlyArray<RepoCheckResult>) => Promise<void>
 	/**
 	 * Source-root-relative `.d.ts` paths `.kodyignore` already removed from
 	 * `workspace` before it was staged, warned about like walk-time skips.
@@ -2037,6 +2056,7 @@ export async function runRepoChecks(input: {
 		input.manifestPath === 'package.json' &&
 		sourceRoot === '' &&
 		Object.hasOwn(JSON.parse(manifestContent)?.scripts ?? {}, assetBuildScript)
+	await input.onCheckResults?.(results)
 	await input.onStep?.('source-walk')
 	const kodyIgnoredDeclarationFiles = [
 		...(input.kodyIgnoredDeclarationFiles ?? []),
@@ -2227,7 +2247,11 @@ export async function runRepoChecks(input: {
 			sourceFiles,
 		})
 	}
+	await input.onCheckResults?.(results.slice(1))
 	await input.onStep?.('lint')
+	await input.onCheckResults?.([
+		{ kind: 'lint', ok: lintCheck.ok, message: lintCheck.message },
+	])
 	await input.onStep?.('bundle')
 	// These probes need only the exact-path reads of an in-memory snapshot.
 	const snapshot =
@@ -2313,6 +2337,7 @@ export async function runRepoChecks(input: {
 			: {}),
 	})
 
+	await input.onCheckResults?.(results.slice(-1))
 	const packageTypecheckTargets = collectPackageTypecheckTargets(manifest)
 	const typecheckTargets =
 		snapshot.read(repoChecksSyntheticTsconfigPath) == null
@@ -2422,13 +2447,14 @@ export async function runRepoChecks(input: {
 							ok: true,
 							message:
 								packageTypecheckTargets.length === 0
-									? 'No package runtime entrypoint(s) to typecheck.'
+									? noTypecheckTargetsMessage
 									: sourceFilesNotTypecheckedMessage,
 						}
 					}
 					const outcome =
 						isolatedRunner && stagingKey && bundleContext
 							? await runChunkedTypecheck({
+									onBatch: input.onCheckBatch,
 									runner: isolatedRunner,
 									stagingKey,
 									userId: bundleContext.userId,
@@ -2611,6 +2637,7 @@ export async function runRepoChecks(input: {
 					}
 					if (isolatedRunner && stagingKey) {
 						return await runChunkedBundleValidation({
+							onBatch: input.onCheckBatch,
 							runner: isolatedRunner,
 							stagingKey,
 							baseUrl: bundleContext.baseUrl,
@@ -2628,6 +2655,43 @@ export async function runRepoChecks(input: {
 			return value
 		}
 
+		// Record actual start and finish boundaries. Bundle and typecheck can
+		// overlap, and a deferred bundle validates imports here, then builds later.
+		const observe = async <T extends { ok: boolean; message: string }>(
+			task: CheckTask,
+			run: () => Promise<T>,
+		) => {
+			if (!input.onCheckTask && !input.onCheckResults) return run()
+			await input.onCheckTask?.(task, 'started')
+			try {
+				const result = await run()
+				// Emit from the finishing isolate before waiting for the other
+				// compiler. The returned result order remains deterministic.
+				await input.onCheckResults?.([
+					{
+						kind: task === 'typecheck' ? 'typecheck' : 'bundle',
+						ok: result.ok,
+						message: result.message,
+					},
+				])
+				await input.onCheckTask?.(task, result.ok ? 'passed' : 'failed')
+				return result
+			} catch (error) {
+				await input.onCheckTask?.(task, 'failed')
+				throw error
+			}
+		}
+		const typecheck = () =>
+			wantsLanguageServiceTypecheck
+				? observe('typecheck', runTypecheckPhase)
+				: runTypecheckPhase()
+		const bundle = () =>
+			bundleTargets.length === 0
+				? runBundlePhase()
+				: observe(
+						input.deferBundleCheckToRebuild ? 'imports' : 'bundle',
+						runBundlePhase,
+					)
 		// Isolated phases use separate throwaway isolates, so overlapping them
 		// (and overlapping bundle chunks) does not stack DO heap the way the
 		// inline fallback would. Keep the inline path sequential: typecheck
@@ -2635,8 +2699,8 @@ export async function runRepoChecks(input: {
 		// esbuild-wasm memory. When bundle validation is deferred to rebuild,
 		// do not start bundle-chunk isolates or time checks/bundle.
 		if (isolatedRunner && stagingKey && wantsFullBundleValidation) {
-			const typecheckPromise = runTypecheckPhase()
-			const bundlePromise = runBundlePhase()
+			const typecheckPromise = typecheck()
+			const bundlePromise = bundle()
 			const [typecheckSettled, bundleSettled] = await Promise.allSettled([
 				typecheckPromise,
 				bundlePromise,
@@ -2650,8 +2714,8 @@ export async function runRepoChecks(input: {
 			typecheckResult = typecheckSettled.value
 			bundleCheckResult = bundleSettled.value
 		} else {
-			typecheckResult = await runTypecheckPhase()
-			bundleCheckResult = await runBundlePhase()
+			typecheckResult = await typecheck()
+			bundleCheckResult = await bundle()
 		}
 	} finally {
 		if (isolatedRunner && stagingKey) {

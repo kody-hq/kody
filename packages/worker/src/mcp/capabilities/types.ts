@@ -33,6 +33,8 @@ export type CapabilityContext = {
 	 * did not request progress.
 	 */
 	reportProgress?: McpReportProgress
+	/** Host-set on Kody's durable publish wrapper, never module arguments. */
+	buildWorkflowId?: string
 	/**
 	 * Prefer scheduling non-critical post-response work here (typically
 	 * `ctx.waitUntil`) so publish/install responses stay snappy.

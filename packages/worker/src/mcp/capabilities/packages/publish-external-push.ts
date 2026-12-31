@@ -1224,6 +1224,7 @@ async function runExternalPublishAttempt(input: {
 	publisherRequest?: RequestContext | null
 	approvalViewer: ApprovalViewer | null
 	reportProgress?: McpReportProgress
+	buildWorkflowId?: string
 	durableReentry?: boolean
 	build?: RoutedBuild
 	/** Publish offload: persist this verified upload instead of rebuilding. */
@@ -1262,12 +1263,13 @@ async function runExternalPublishAttempt(input: {
 				: `external-publish-${input.source.id}-retry-${attempt}`
 		try {
 			await reportCapabilityProgress(input.reportProgress, {
+				phase: 'clone',
 				progress: attempt,
 				total: maxAttempts + 1,
 				message:
 					attempt === 1
-						? 'Publishing from Artifacts HEAD — cloning, checking, and promoting the commit…'
-						: `Publish attempt ${attempt}/${maxAttempts} — giving the repo another nudge…`,
+						? 'Cloning the pushed commit.'
+						: `Retrying the publish, attempt ${attempt} of ${maxAttempts}.`,
 			})
 			const publishStartedAt = Date.now()
 			const result = await withDeadline(
@@ -1277,6 +1279,9 @@ async function runExternalPublishAttempt(input: {
 				},
 				() =>
 					repoSessionRpc(input.env, sessionId).publishFromExternalRef({
+						...(input.buildWorkflowId
+							? { build: { id: input.buildWorkflowId } }
+							: {}),
 						sessionId,
 						sourceId: input.source.id,
 						userId: input.ownerUserId,
@@ -1325,15 +1330,17 @@ async function runExternalPublishAttempt(input: {
 					})
 				const forceRebuild = result.force_artifact_rebuild === true
 				await reportCapabilityProgress(input.reportProgress, {
+					phase: 'artifact_build',
 					progress: maxAttempts + 1,
 					total: maxAttempts + 1,
-					message: tipMoved
-						? forceRebuild
-							? `Published after ${publishMs}ms (tip advanced earlier in this request) — snapshot changed, rebuilding artifacts…`
-							: `Published after ${publishMs}ms (tip advanced earlier in this request) — confirming artifacts match this commit…`
-						: forceRebuild
-							? `Already published after ${publishMs}ms — snapshot changed, rebuilding artifacts…`
-							: `Already published after ${publishMs}ms — confirming artifacts match this commit…`,
+					message:
+						(tipMoved ? 'Commit published' : 'Commit already published') +
+						' after ' +
+						publishMs +
+						'ms. ' +
+						(forceRebuild
+							? 'Rebuilding artifacts for the changed snapshot.'
+							: 'Verifying artifacts against this commit.'),
 				})
 				phase = rebuildPhase
 				const { durationMs: rebuildMs, value: rebuildOutcome } =
@@ -1349,6 +1356,9 @@ async function runExternalPublishAttempt(input: {
 									return { ok: true as const, rebuiltTargetCount: 0 }
 								const rebuild =
 									await rebuildPublishedPackageArtifactsViaRepoSession({
+										...(input.buildWorkflowId
+											? { buildWorkflowId: input.buildWorkflowId }
+											: {}),
 										...(input.build ? { build: input.build } : {}),
 										env: input.env,
 										rpcSessionId: sessionId,
@@ -1430,6 +1440,15 @@ async function runExternalPublishAttempt(input: {
 				const artifactsRebuilt =
 					forceRebuild || rebuildOutcome.rebuiltTargetCount > 0
 				phase = 'checking dependents and preparing publish details'
+				if (input.buildWorkflowId) {
+					await reportCapabilityProgress(input.reportProgress, {
+						phase: 'dependents',
+						progress: maxAttempts + 1,
+						total: maxAttempts + 1,
+						message:
+							'Checking dependent packages and preparing publish details.',
+					})
+				}
 				const { durationMs: dependentsMs, value: alreadyPublishedExtras } =
 					await timePublishExternalPushPhase(
 						{
@@ -1539,6 +1558,7 @@ async function runExternalPublishAttempt(input: {
 					dependentsMs,
 				})
 				await reportCapabilityProgress(input.reportProgress, {
+					phase: 'confirm',
 					progress: maxAttempts + 1,
 					total: maxAttempts + 1,
 					message: `Confirming the published commit after artifact rebuild (${rebuildMs}ms) and dependent checks (${dependentsMs}ms).`,
@@ -1678,9 +1698,10 @@ async function runExternalPublishAttempt(input: {
 				return result
 			}
 			await reportCapabilityProgress(input.reportProgress, {
+				phase: 'artifact_build',
 				progress: maxAttempts + 1,
 				total: maxAttempts + 1,
-				message: `Checks passed in ${publishMs}ms — rebuilding published artifacts and indexing dependents…`,
+				message: `Checks passed in ${publishMs}ms. Rebuilding published artifacts.`,
 			})
 			phase = rebuildPhase
 			const { durationMs: rebuildMs, value: rebuildOutcome } =
@@ -1693,6 +1714,9 @@ async function runExternalPublishAttempt(input: {
 					async () => {
 						try {
 							await rebuildPublishedPackageArtifactsViaRepoSession({
+								...(input.buildWorkflowId
+									? { buildWorkflowId: input.buildWorkflowId }
+									: {}),
 								...(input.build ? { build: input.build } : {}),
 								env: input.env,
 								rpcSessionId: sessionId,
@@ -1765,6 +1789,14 @@ async function runExternalPublishAttempt(input: {
 				}
 			}
 			phase = 'checking dependents and preparing publish details'
+			if (input.buildWorkflowId) {
+				await reportCapabilityProgress(input.reportProgress, {
+					phase: 'dependents',
+					progress: maxAttempts + 1,
+					total: maxAttempts + 1,
+					message: 'Checking dependent packages and preparing publish details.',
+				})
+			}
 			const { durationMs: dependentsMs, value: publishedExtras } =
 				await timePublishExternalPushPhase(
 					{
@@ -1879,6 +1911,7 @@ async function runExternalPublishAttempt(input: {
 						),
 				)
 			await reportCapabilityProgress(input.reportProgress, {
+				phase: 'confirm',
 				progress: maxAttempts + 1,
 				total: maxAttempts + 1,
 				message: `Confirming the published commit after artifact rebuild (${rebuildMs}ms) and dependent checks (${dependentsMs}ms).`,
@@ -2077,6 +2110,13 @@ export const publishExternalPushCapability = defineDomainCapability(
 					result.status === 'held_for_approval')
 					? { ...result, unmappable_credentials_notice: unmappableNotice }
 					: result
+			if (ctx.buildWorkflowId) {
+				await reportCapabilityProgress(ctx.reportProgress, {
+					phase: 'head',
+					progress: 0,
+					message: 'Resolving the pushed commit.',
+				})
+			}
 			const head = await withDeadline(
 				{
 					label: 'artifacts.source_head',
@@ -2236,6 +2276,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 				publisherRequest: credentialApproval ? null : request,
 				approvalViewer: optionalApprovalViewerForCaller(ctx),
 				reportProgress: ctx.reportProgress,
+				buildWorkflowId: ctx.buildWorkflowId,
 				durableReentry,
 				...(durableReentry && args.publish_build_contract
 					? { build: args.publish_build_contract }
@@ -2409,6 +2450,15 @@ export const publishExternalPushCapability = defineDomainCapability(
 
 			switch (outcome.kind) {
 				case 'dispatched':
+					if (publishBuildId) {
+						const { reportBuildUpload } =
+							await import('#worker/run-records/build-progress.ts')
+						await reportBuildUpload(ctx.env, userId, {
+							type: 'published',
+							id: publishBuildId,
+							workflowId: outcome.handle.workflow_id,
+						})
+					}
 					// The durable run finishes as the owning org, which is not a
 					// person. Note who asked, so the finish step can record them
 					// as publisher once this commit is published.

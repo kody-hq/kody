@@ -5,7 +5,9 @@ import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { Button } from './button.tsx'
 import { Menu, MenuCheckboxItem, MenuContent, MenuTrigger } from './menu.tsx'
 import { useHotkeys } from '@tanstack/react-hotkeys'
-import { useRouter } from '@tanstack/react-router'
+import { useRouter, useRouterState } from '@tanstack/react-router'
+import { useHydrated } from './use-hydrated.ts'
+import { useLayoutMeasure } from '../lib/primitives.ts'
 import { WorkspaceBreadcrumbs } from '../pages/workspace-breadcrumbs.tsx'
 import { WorkspaceEmptyPreview } from '../pages/workspace-empty-folder.tsx'
 import { WorkspaceFileBrowser } from '../pages/workspace-file-browser.tsx'
@@ -34,7 +36,10 @@ import { CopyTextButton } from './copy-text-button.tsx'
 import { matchesSearchQuery } from '#client/search-filter.ts'
 import { renderMarkdownNodes } from './markdown-view.tsx'
 import { renderHighlightedCode } from './syntax-highlight.tsx'
-import { plainHighlightedCode } from '#universal/highlighted-code.ts'
+import {
+	plainHighlightedCode,
+	type HighlightedCode,
+} from '#universal/highlighted-code.ts'
 import {
 	isPackageFilesMediaKind,
 	packageFileBaseName,
@@ -777,6 +782,7 @@ function FileContent({
 					{canWrap && (
 						<Menu>
 							<MenuTrigger
+								id="package-files-preview-options"
 								render={<Button variant="ghost" size="sm" iconOnly />}
 								type="button"
 								aria-label="Preview options"
@@ -889,21 +895,48 @@ function renderFilePreview(
 		case 'text':
 		case null:
 			return (
-				<div
-					css={[codeCss, wrapLines && wrappedCodeCss]}
-					data-testid="package-files-code"
-				>
-					{renderHighlightedCode(
+				<PackageSourceCode
+					wrapLines={wrapLines}
+					highlighted={
 						data.contentHighlighted ??
-							plainHighlightedCode(body, data.language ?? 'plaintext'),
-					)}
-				</div>
+						plainHighlightedCode(body, data.language ?? 'plaintext')
+					}
+				/>
 			)
 		default: {
 			const exhaustive: never = contentKind
 			throw new Error(`Unknown package file content kind: ${exhaustive}`)
 		}
 	}
+}
+
+function PackageSourceCode({
+	highlighted,
+	wrapLines,
+}: {
+	highlighted: HighlightedCode
+	wrapLines: boolean
+}) {
+	const hydrated = useHydrated()
+	const hash = useRouterState({ select: (state) => state.location.hash })
+	const line =
+		hydrated && /^L[1-9]\d{0,8}$/.test(hash) ? Number(hash.slice(1)) : undefined
+	const code = useRef<HTMLDivElement>(null)
+	useLayoutMeasure(() => {
+		if (line)
+			code.current
+				?.querySelector('[data-source-line]')
+				?.scrollIntoView({ block: 'center' })
+	}, [line, highlighted.code])
+	return (
+		<div
+			ref={code}
+			css={[codeCss, wrapLines && wrappedCodeCss]}
+			data-testid="package-files-code"
+		>
+			{renderHighlightedCode(highlighted, undefined, line)}
+		</div>
+	)
 }
 
 function searchIcon() {
@@ -1272,6 +1305,10 @@ const codeCss = {
 	},
 	'& .line:hover': {
 		backgroundColor: colors.primarySoftest,
+	},
+	'& [data-source-line], & [data-source-line]:hover': {
+		backgroundColor: colors.primarySoft,
+		boxShadow: 'inset 3px 0 ' + colors.primary,
 	},
 	'& .line::before': {
 		content: 'counter(package-file-line)',

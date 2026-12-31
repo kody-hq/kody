@@ -94,6 +94,40 @@ function createEnv(overrides: Partial<Env> = {}) {
 	} as unknown as Env
 }
 
+test('a stalled log observer cannot stall each batch of the same execution', async () => {
+	const { buildConsoleReporter, reportBuilderOutput } =
+		await import('./build-progress.ts')
+	const appendBuildOutput = vi.fn(() => new Promise<void>(() => {}))
+	const userId = ownerIdFromStored('alice')
+	const env = createEnv({
+		RUN_LOG: {
+			idFromName: () => ({}),
+			get: () => ({ appendBuildOutput }),
+		} as unknown as Env['RUN_LOG'],
+	})
+	const report = buildConsoleReporter(env, userId, 'workflow', 'attempt')
+	vi.useFakeTimers()
+	consoleWarn.mockImplementation(() => {})
+	try {
+		const blocked = report(['first'])
+		await vi.advanceTimersByTimeAsync(2000)
+		await blocked
+		await report(['second'])
+		expect(appendBuildOutput).toHaveBeenCalledTimes(1)
+		const replay = reportBuilderOutput(
+			env,
+			userId,
+			'workflow',
+			Array(100).fill('line'),
+		)
+		await vi.advanceTimersByTimeAsync(2000)
+		expect(await replay).toBe(false)
+		expect(appendBuildOutput).toHaveBeenCalledTimes(2)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
 test('finishRunRecord dispatches run.error.recorded only for persisted non-subscription errors', async () => {
 	consoleWarn.mockImplementation(() => {})
 	const env = createEnv()

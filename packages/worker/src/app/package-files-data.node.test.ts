@@ -554,8 +554,10 @@ test('community raw 404s a hex that only has the listing pin snapshot', async ()
 	)
 	mockModule.readArtifactFileAtCommit.mockResolvedValue(null)
 
+	mockModule.readArtifactTreeAtCommit.mockResolvedValue({ 'logo.png': png })
 	expect(await loadTree('logo.png', missingHex)).toBeNull()
 	expect(await loadRaw('logo.png', missingHex)).toEqual({ kind: 'not-found' })
+	expect(mockModule.readArtifactTreeAtCommit).not.toHaveBeenCalled()
 	const pinRaw = await loadRaw('logo.png', 'abc123')
 	expect(pinRaw).toMatchObject({
 		kind: 'ok',
@@ -675,6 +677,19 @@ test.each([
 		expect(
 			await loadAccessiblePackageFilesData({ ...target, ref: 'release' }),
 		).toMatchObject({ viewedCommit: 'release-commit', content: 'Release' })
+		const sha = 'c'.repeat(40)
+		mockModule.readArtifactTreeAtCommit.mockImplementation(
+			async ({ commit }) =>
+				commit === sha || commit === 'release-commit'
+					? { 'README.md': commit }
+					: null,
+		)
+		expect(
+			await loadAccessiblePackageFilesData({ ...target, ref: sha }),
+		).toMatchObject({ viewedCommit: sha, content: sha })
+		expect(
+			await loadAccessiblePackageFileRaw({ ...target, ref: sha }),
+		).toMatchObject({ kind: 'ok', isPrivate: true })
 		expect(
 			await loadAccessiblePackageFileRaw({ ...target, ref: 'release' }),
 		).toMatchObject({ kind: 'ok', isPrivate: true })
@@ -735,36 +750,41 @@ test.each(['available', 'unavailable'])(
 	},
 )
 
-test('account package files and raw downloads load named refs from Git on snapshot miss', async () => {
-	publishPrivateSkillsPackage()
-	mockModule.resolveArtifactSourceNamedRef.mockResolvedValue('release-commit')
-	mockModule.readPublishedSourceSnapshot.mockResolvedValue(null)
-	mockModule.readArtifactTreeAtCommit.mockImplementation(async ({ commit }) =>
-		commit === 'release-commit' ? { 'src/skill-get.ts': 'release' } : null,
-	)
-	const raw = await loadSkillGetRaw({ ref: 'release' })
-	expect(raw).toMatchObject({
-		kind: 'ok',
-		bytes: new TextEncoder().encode('release'),
-		isPrivate: true,
-	})
-	await expect(
-		loadAccessiblePackageFilesData({
-			env,
-			request: new Request(
-				'https://example.com/@kentcdodds/skills/tree/release',
-			),
-			username: 'kentcdodds',
-			kodyId: 'skills',
-			selectedPath: 'src/skill-get.ts',
-			ref: 'release',
-		}),
-	).resolves.toMatchObject({
-		viewedCommit: 'release-commit',
-		content: 'release',
-	})
-	expect(mockModule.loadPackageSourceBySourceId).not.toHaveBeenCalled()
-})
+test.each(['release', 'b'.repeat(40)])(
+	'account package files and raw downloads read %s at its own Git commit on snapshot miss',
+	async (ref) => {
+		const target = ref === 'release' ? 'release-commit' : ref
+		publishPrivateSkillsPackage()
+		mockModule.resolveArtifactSourceNamedRef.mockResolvedValue('release-commit')
+		mockModule.readPublishedSourceSnapshot.mockResolvedValue(null)
+		mockModule.readArtifactTreeAtCommit.mockImplementation(
+			async ({ commit }) =>
+				commit === target ? { 'src/skill-get.ts': 'release' } : null,
+		)
+		const raw = await loadSkillGetRaw({ ref })
+		expect(raw).toMatchObject({
+			kind: 'ok',
+			bytes: new TextEncoder().encode('release'),
+			isPrivate: true,
+		})
+		await expect(
+			loadAccessiblePackageFilesData({
+				env,
+				request: new Request(
+					'https://example.com/@kentcdodds/skills/tree/' + ref,
+				),
+				username: 'kentcdodds',
+				kodyId: 'skills',
+				selectedPath: 'src/skill-get.ts',
+				ref,
+			}),
+		).resolves.toMatchObject({
+			viewedCommit: target,
+			content: 'release',
+		})
+		expect(mockModule.loadPackageSourceBySourceId).not.toHaveBeenCalled()
+	},
+)
 
 test.each(['missing-branch', 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'])(
 	'plain repo files return not found at the root for missing ref %s',

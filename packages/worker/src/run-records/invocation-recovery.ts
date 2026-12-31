@@ -61,6 +61,7 @@ const fileSnapshot = z
 				packageRunSuccesses: z.array(z.unknown()),
 				activationMilestones: z.array(z.unknown()),
 				skillReads: z.array(z.unknown()).optional(),
+				buildEvents: z.array(z.unknown()).optional(),
 			}),
 		}),
 	})
@@ -73,7 +74,8 @@ const fileSnapshot = z
 			page.jobRunObservability.length +
 			page.packageRunSuccesses.length +
 			page.activationMilestones.length +
-			(page.skillReads?.length ?? 0)
+			(page.skillReads?.length ?? 0) +
+			(page.buildEvents?.length ?? 0)
 		return {
 			manifest,
 			receivedAt,
@@ -93,6 +95,7 @@ const item = z.union([
 	z.strictObject({ packageRunSuccess: z.object({}) }),
 	z.strictObject({ activationMilestone: z.object({}) }),
 	z.strictObject({ skillRead: z.object({}) }),
+	z.strictObject({ buildEvent: z.object({}) }),
 ])
 const personalSnapshot = z
 	.object({

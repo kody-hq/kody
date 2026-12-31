@@ -33,6 +33,7 @@ import {
 	type PublishedPackageArtifactBuildTarget,
 } from '#worker/package-runtime/package-artifact-targets.ts'
 import {
+	type ArtifactChunkObserver,
 	batchUploadedBuildTargets,
 	chunkArtifactTargetsPerIsolate,
 	createIsolatedArtifactRebuildRunner,
@@ -476,7 +477,31 @@ function capRebuildTargets<T>(remaining: Array<T>, maxTargets?: number) {
 	}
 }
 
+async function reportReusedTargets(
+	observer: ArtifactChunkObserver | undefined,
+	alreadyBuilt: ReadonlyArray<PublishedPackageArtifactBuildTarget>,
+	reused: ReadonlyArray<PublishedPackageArtifactBuildTarget>,
+) {
+	if (!observer) return
+	if (alreadyBuilt.length)
+		await observer(alreadyBuilt, {
+			ok: true,
+			message: 'Already built for this commit.',
+			results: [],
+		})
+	if (reused.length)
+		await observer(reused, {
+			ok: true,
+			message: 'Reused the published artifact.',
+			results: [],
+		})
+}
+
+type ArtifactProgress = (ready: number, total: number) => Promise<void>
+
 async function rebuildPublishedPackageArtifactsOnSession(input: {
+	onProgress?: ArtifactProgress
+	onTargets?: ArtifactChunkObserver
 	build?: RoutedBuild
 	env: Env
 	rpcSessionId: string
@@ -508,6 +533,8 @@ async function rebuildPublishedPackageArtifactsOnSession(input: {
 		input.maxTargets,
 	)
 	succeeded.push(...alreadyBuilt, ...reused)
+	await input.onProgress?.(succeeded.length, input.targets.length)
+	await reportReusedTargets(input.onTargets, alreadyBuilt, reused)
 
 	const failed: Array<{
 		target: PublishedPackageArtifactBuildTarget
@@ -539,6 +566,11 @@ async function rebuildPublishedPackageArtifactsOnSession(input: {
 						}),
 				)
 				if (input.build) verifyBatch([target], [result], input.build)
+				await input.onTargets?.([target], {
+					ok: true,
+					results: [],
+					message: 'Published package artifact rebuilt.',
+				})
 				return target
 			}),
 		)
@@ -552,6 +584,7 @@ async function rebuildPublishedPackageArtifactsOnSession(input: {
 			}
 			failed.push({ target, error: result.reason })
 		}
+		await input.onProgress?.(succeeded.length, input.targets.length)
 	}
 
 	if (failed.length === 0) {
@@ -638,6 +671,8 @@ async function stageRebuildWithCleanIsolateRetry(input: {
 }
 
 async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
+	onProgress?: ArtifactProgress
+	onTargets?: ArtifactChunkObserver
 	build?: RoutedBuild
 	env: Env
 	rpcSessionId: string
@@ -681,6 +716,8 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 		...alreadyBuilt,
 		...reused,
 	]
+	await input.onProgress?.(succeeded.length, targets.length)
+	await reportReusedTargets(input.onTargets, alreadyBuilt, reused)
 	if (remaining.length === 0) {
 		return { rebuiltTargetCount: reused.length }
 	}
@@ -716,6 +753,7 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 	try {
 		await runIsolatedArtifactRebuildWaves({
 			chunks: chunkArtifactTargetsPerIsolate(remaining),
+			onChunkSettled: input.onTargets,
 			runChunk: (chunk) =>
 				runChunkSplittingOnIsolateLimit(
 					chunk,
@@ -734,7 +772,12 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 					},
 					refreshStaging,
 				),
-			beforeNextWave: refreshStaging,
+			beforeNextWave: async () => {
+				await Promise.all([
+					refreshStaging(),
+					input.onProgress?.(succeeded.length, targets.length),
+				])
+			},
 			recordChunk: (targets, result) => {
 				const failedBefore = failed.length
 				if (result.status === 'rejected') {
@@ -782,6 +825,7 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 		await isolatedRunner.discard(stagingKey)
 	}
 
+	await input.onProgress?.(succeeded.length, targets.length)
 	if (failed.length === 0) {
 		return {
 			rebuiltTargetCount: remaining.length + reused.length,
@@ -805,6 +849,8 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
  * bytes. Every verified target must reach persistence, even on retries.
  */
 async function persistUploadedBuildInBatches(input: {
+	onProgress?: ArtifactProgress
+	onTargets?: ArtifactChunkObserver
 	build?: RoutedBuild
 	env: Env
 	rpcSessionId: string
@@ -875,6 +921,7 @@ async function persistUploadedBuildInBatches(input: {
 			refreshStaging,
 		)
 	const targetsToPersist = staged.targets
+	let persisted = 0
 	try {
 		if (input.build)
 			await verifyBuildTargets(
@@ -882,11 +929,18 @@ async function persistUploadedBuildInBatches(input: {
 				targetsToPersist.map((entry) => entry.target),
 			)
 		input.signal?.throwIfAborted()
+		await input.onProgress?.(0, targetsToPersist.length)
 		if (targetsToPersist.length > 0) {
 			await runIsolatedArtifactRebuildWaves({
 				chunks: batchUploadedBuildTargets(targetsToPersist),
+				onChunkSettled: input.onTargets,
 				runChunk: persistBatch,
-				beforeNextWave: refreshStaging,
+				beforeNextWave: async () => {
+					await Promise.all([
+						refreshStaging(),
+						input.onProgress?.(persisted, targetsToPersist.length),
+					])
+				},
 				recordChunk: (targets, result) => {
 					if (result.status === 'rejected') {
 						for (const target of targets) {
@@ -898,7 +952,10 @@ async function persistUploadedBuildInBatches(input: {
 						verifyBatch(targets, result.value.results, input.build)
 					const before = failed.length
 					for (const targetResult of result.value.results) {
-						if (targetResult.ok) continue
+						if (targetResult.ok) {
+							persisted++
+							continue
+						}
 						failed.push(rebuildFailureFromTargetResult(targetResult))
 					}
 					if (!result.value.ok && failed.length === before) {
@@ -913,6 +970,8 @@ async function persistUploadedBuildInBatches(input: {
 	} finally {
 		await runner.discard(staged.stagingKey)
 	}
+	if (targetsToPersist.length)
+		await input.onProgress?.(persisted, targetsToPersist.length)
 	const firstFailure =
 		failed.find(({ error }) => !isUserCodeError(error)) ??
 		failed.find(({ error }) => error instanceof UploadedBuildRejection) ??
@@ -927,6 +986,7 @@ async function persistUploadedBuildInBatches(input: {
 }
 
 export async function rebuildPublishedPackageArtifactsViaRepoSession(input: {
+	buildWorkflowId?: string
 	build?: RoutedBuild
 	env: Env
 	rpcSessionId: string
@@ -958,6 +1018,13 @@ export async function rebuildPublishedPackageArtifactsViaRepoSession(input: {
 				input.build.buildId !== input.uploadedBuild.buildId))
 	)
 		throw new Error('Build identity changed before artifact storage.')
+	const reporter = input.buildWorkflowId
+		? (
+				await import('#worker/run-records/build-progress.ts')
+			).buildCheckReporter(input.env, input.userId, {
+				id: input.buildWorkflowId,
+			})
+		: undefined
 	let lastTransientError: unknown = null
 	let attempt = 0
 	for (;;) {
@@ -968,8 +1035,14 @@ export async function rebuildPublishedPackageArtifactsViaRepoSession(input: {
 				? await persistUploadedBuildInBatches({
 						...input,
 						buildId: input.uploadedBuild.buildId,
+						onProgress: reporter?.artifacts,
+						onTargets: reporter?.targets,
 					})
-				: await rebuildPublishedPackageArtifactsViaRepoSessionOnce(input)
+				: await rebuildPublishedPackageArtifactsViaRepoSessionOnce({
+						...input,
+						onProgress: reporter?.artifacts,
+						onTargets: reporter?.targets,
+					})
 			input.signal?.throwIfAborted()
 			// Only a full pass (every package target, none left for a later
 			// batch) proves the commit is complete enough to serve.

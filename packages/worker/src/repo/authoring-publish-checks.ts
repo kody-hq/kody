@@ -38,6 +38,9 @@ export async function runAuthoringPublishChecks(input: {
 
 	enforceAppCapabilities?: boolean
 	onStep?: (step: RepoCheckStep) => Promise<void>
+	onCheckBatch?: Parameters<typeof runRepoChecks>[0]['onCheckBatch']
+	onCheckTask?: Parameters<typeof runRepoChecks>[0]['onCheckTask']
+	onCheckResults?: Parameters<typeof runRepoChecks>[0]['onCheckResults']
 	kodyIgnoredDeclarationFiles?: Array<string>
 }): Promise<RepoCheckRunResult> {
 	return await runRepoChecks({
@@ -57,6 +60,9 @@ export async function runAuthoringPublishChecks(input: {
 			: {}),
 		...(input.phaseTimings ? { phaseTimings: input.phaseTimings } : {}),
 		...(input.onStep ? { onStep: input.onStep } : {}),
+		...(input.onCheckBatch ? { onCheckBatch: input.onCheckBatch } : {}),
+		...(input.onCheckTask ? { onCheckTask: input.onCheckTask } : {}),
+		...(input.onCheckResults ? { onCheckResults: input.onCheckResults } : {}),
 		...(input.kodyIgnoredDeclarationFiles?.length
 			? { kodyIgnoredDeclarationFiles: input.kodyIgnoredDeclarationFiles }
 			: {}),

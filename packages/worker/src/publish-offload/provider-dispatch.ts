@@ -1,3 +1,12 @@
+import {
+	buildConsoleReporter,
+	reportBuildUpload,
+	waitForProviderUpload,
+} from '#worker/run-records/build-progress.ts'
+import {
+	createExecutionSecretRedactor,
+	trackSecretValueForms,
+} from '#worker/secrets/execution-secret-redactor.ts'
 import { sqlSourcesOf } from '@kody-internal/shared/state-machine.ts'
 import { publishBuildState } from './publish-build-state.ts'
 import { readBuildOffer, type BuildCandidate } from './suitability.ts'
@@ -32,6 +41,7 @@ export async function dispatchProvider(input: {
 	packageName: string
 	sourceId: string
 	buildRequest: BuildRequestV1
+	buildWorkflowId?: string
 	commit: string
 }) {
 	const { env, request, packageId, commit } = input
@@ -70,6 +80,12 @@ export async function dispatchProvider(input: {
 			'package:execute',
 			packageResource(provider.savedPackage),
 		)
+		// A provider receives an upload ticket as an argument. Redact it in
+		// addition to the execution's tracked credentials before streaming.
+		const redactor = createExecutionSecretRedactor()
+		const report = input.buildWorkflowId
+			? buildConsoleReporter(env, orgId, input.buildWorkflowId)
+			: undefined
 		const invoke = (
 			name: string,
 			params: Record<string, unknown>,
@@ -94,6 +110,12 @@ export async function dispatchProvider(input: {
 				topic: null,
 				notFoundCode: 'export_not_found',
 				executorTimeoutMs: timeout,
+				...(report
+					? {
+							onConsole: (lines: Array<string>) =>
+								report(lines.map((line) => redactor.redactLogMessage(line))),
+						}
+					: {}),
 				signal: AbortSignal.timeout(timeout),
 			})
 
@@ -152,11 +174,23 @@ export async function dispatchProvider(input: {
 			contextId: binding.provider_package_id,
 		})
 		const { buildId } = created
+		const stream =
+			input.buildWorkflowId &&
+			(await reportBuildUpload(env, orgId, {
+				type: 'provider',
+				id: buildId,
+				workflowId: input.buildWorkflowId,
+				packageId,
+				sourceId: input.sourceId,
+				commit,
+			}))
+		if (report) trackSecretValueForms(redactor.track, created.ticket)
 		try {
 			const outcome = await invoke(
 				builderExport,
 				{
 					...created,
+					...(stream ? { streamOutput: true } : {}),
 					builderDigest: deployedPublishBuilderDigest(),
 					packageId,
 					packageName: input.packageName,
@@ -178,6 +212,7 @@ export async function dispatchProvider(input: {
 					'The approved provider did not accept the build.',
 				)
 			const deadline = Date.now() + 10 * 60 * 1000
+			let listening = !!stream
 			while (Date.now() < deadline) {
 				const row = await getPublishBuild(db, buildId)
 				if (row?.status === 'sealed') {
@@ -196,7 +231,9 @@ export async function dispatchProvider(input: {
 					return { kind: 'provider' as const, buildId }
 				}
 				if (row?.status !== 'uploading') break
-				await new Promise((resolve) => setTimeout(resolve, 5000))
+				if (listening)
+					listening = await waitForProviderUpload(env, orgId, buildId)
+				else await new Promise((resolve) => setTimeout(resolve, 5000))
 			}
 			throw new McpCallerError(
 				'The provider did not finish uploading within ten minutes.',
@@ -210,6 +247,12 @@ export async function dispatchProvider(input: {
 				.bind(new Date().toISOString(), buildId)
 				.run()
 			throw error
+		} finally {
+			if (stream)
+				await reportBuildUpload(env, orgId, {
+					type: 'provider_done',
+					id: buildId,
+				})
 		}
 	}
 	return null

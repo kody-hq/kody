@@ -1,4 +1,8 @@
 import {
+	uploadedMessage,
+	type BuilderLine,
+} from './execution-context/build-output.js'
+import {
 	checkBuildRequest,
 	targetManifest,
 	type BuildRequestV1,
@@ -116,6 +120,7 @@ ${wasm}
 export async function loadPublishBuilder(
 	input?: Parameters<typeof resolvePublishBuilderArtifact>[0] & {
 		log?: (line: string) => void
+		onOutput?: BuilderLine
 	},
 ): Promise<PublishBuilder> {
 	const { fileURLToPath } = await import('node:url')
@@ -170,6 +175,7 @@ export async function loadPublishBuilder(
 			wasmModules,
 			workDir,
 			offline: input?.mode === 'offline-check',
+			...(input?.onOutput ? { onOutput: input.onOutput } : {}),
 		})
 	} catch (error) {
 		await rm(workDir, { recursive: true, force: true })
@@ -236,6 +242,7 @@ export function postPublishBuilderRequest(input: {
 	port: number
 	payload: string
 	getStderr: () => string
+	onOutput?: BuilderLine
 }): Promise<{
 	files: Array<PublishBuildFileManifestEntry>
 	targets: Array<PublishBuiltTarget>
@@ -274,7 +281,15 @@ export function postPublishBuilderRequest(input: {
 						files = event.files
 					} else if (event.type === 'target') {
 						targets.push(decodeBuilderTarget(event))
+						input.onOutput?.(
+							'Built ' +
+								event.target.entryPoint +
+								' (' +
+								event.target.bundleKind +
+								').',
+						)
 					} else if (event.type === 'error') {
+						input.onOutput?.('[error] ' + event.message)
 						finishError(new Error(event.message))
 					} else if (event.type === 'done') {
 						done = true
@@ -347,11 +362,12 @@ async function startPublishBuilder(input: {
 	wasmModules: Array<string>
 	workDir: string
 	offline: boolean
+	onOutput?: BuilderLine
 }): Promise<PublishBuilder> {
 	const { writeFile } = await import('node:fs/promises')
 	const { ensureWorkerdBinary } = await import('./workerd-binary.js')
 	const { startWorkerd } = await import('./dev/workerd-process.js')
-	const { wasmModules, workDir } = input
+	const { wasmModules, workDir, onOutput } = input
 	const configPath = path.join(workDir, 'config.capnp')
 	await writeFile(configPath, builderWorkerdConfig({ wasmModules }))
 	const workerdPath = await ensureWorkerdBinary({ offline: input.offline })
@@ -361,8 +377,9 @@ async function startPublishBuilder(input: {
 		configPath,
 		cwd: workDir,
 		env: { PATH: process.env.PATH ?? '' },
-		onStdoutLine: () => {},
+		onStdoutLine: (line) => onOutput?.(line),
 		onStderrLine: (line) => {
+			onOutput?.(line)
 			stderr = `${stderr}${line}\n`.slice(-4000)
 		},
 	})
@@ -378,6 +395,7 @@ async function startPublishBuilder(input: {
 				port: workerd.port,
 				payload: JSON.stringify(input),
 				getStderr: () => stderr,
+				...(onOutput ? { onOutput } : {}),
 			})
 		},
 	}
@@ -731,8 +749,11 @@ async function uploadPublishBuildChunks(
 	ticket: PublishBuildTicket,
 	pending: Map<string, Uint8Array>,
 	signal?: AbortSignal,
+	onOutput?: BuilderLine,
 ) {
 	const chunks = pending.entries()
+	let lastUpdate = Date.now()
+	let done = 0
 	let failed = false
 	const upload = async () => {
 		while (!failed) {
@@ -746,6 +767,12 @@ async function uploadPublishBuildChunks(
 					body: chunk,
 					...(signal ? { signal } : {}),
 				})
+				done++
+				if (done === pending.size || Date.now() - lastUpdate >= 500) {
+					lastUpdate = Date.now()
+					const progress = { done, total: pending.size }
+					onOutput?.(uploadedMessage(progress), progress)
+				}
 			} catch (error) {
 				failed = true
 				throw error
@@ -781,6 +808,8 @@ export async function runLocalPublishBuild(input: {
 	plan?: PublishBuildPlan
 	loadBuilder?: () => Promise<PublishBuilder>
 	log?: (line: string) => void
+	onOutput?: BuilderLine
+	flushOutput?: () => Promise<void>
 }): Promise<LocalPublishBuildResult> {
 	const fetchFn = input.fetchFn ?? fetch
 	const log = input.log ?? (() => {})
@@ -827,6 +856,7 @@ export async function runLocalPublishBuild(input: {
 				: { digest: input.ticket.builderDigest }),
 			...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
 			...(input.log ? { log: input.log } : {}),
+			...(input.onOutput ? { onOutput: input.onOutput } : {}),
 		}))
 	const { files, targets: built } = await builder
 		.buildPublishTargets({
@@ -867,6 +897,7 @@ export async function runLocalPublishBuild(input: {
 				input.ticket,
 				fetchFn,
 				input.signal,
+				input.onOutput,
 			)
 		}
 		if (input.prebuiltDirectory) await upload(input.dir)
@@ -874,6 +905,7 @@ export async function runLocalPublishBuild(input: {
 			await (
 				await import('./execution-context/build-assets.js')
 			).buildContextAssets({
+				...(input.onOutput ? { onOutput: input.onOutput } : {}),
 				...(input.signal ? { signal: input.signal } : {}),
 				tree: [...tree, ...buildInputs],
 				manifestSha256: input.plan!.manifestSha256,
@@ -929,8 +961,24 @@ export async function runLocalPublishBuild(input: {
 		})
 	}
 	input.signal?.throwIfAborted()
-	await uploadPublishBuildChunks(fetchFn, input.ticket, pending, input.signal)
+	input.onOutput?.(
+		pending.size
+			? 'Uploading ' +
+					pending.size +
+					(pending.size === 1 ? ' chunk.' : ' chunks.') +
+					(reusedChunks ? ' Reusing ' + reusedChunks + '.' : '')
+			: 'Reusing all uploaded chunks.',
+		{ done: 0, total: pending.size },
+	)
+	await uploadPublishBuildChunks(
+		fetchFn,
+		input.ticket,
+		pending,
+		input.signal,
+		input.onOutput,
+	)
 	input.signal?.throwIfAborted()
+	await input.flushOutput?.()
 	const sealed = await ticketFetch(fetchFn, input.ticket, '/seal', {
 		...requestInit,
 		method: 'POST',
@@ -982,6 +1030,7 @@ export function contextCloneGitEnv(token: string) {
  */
 export async function runContextPublishBuild(input: {
 	signal?: AbortSignal
+	onOutput?: BuilderLine
 	source: EcpPublishBuildSource
 	userId: string
 	apiUrl: string
@@ -1003,6 +1052,9 @@ export async function runContextPublishBuild(input: {
 	}
 	const dir = await mkdtemp(path.join(tmpdir(), 'kody-publish-build-'))
 	try {
+		input.onOutput?.(
+			'Fetching commit ' + input.source.commit.slice(0, 12) + '.',
+		)
 		await git(dir, ['init', '--quiet'])
 		await git(
 			dir,
@@ -1024,6 +1076,9 @@ export async function runContextPublishBuild(input: {
 		return await runLocalPublishBuild({
 			dir,
 			freshClone: true,
+			...(input.onOutput
+				? { log: input.onOutput, onOutput: input.onOutput }
+				: {}),
 			...(input.signal ? { signal: input.signal } : {}),
 			plan: input.source.plan,
 			...(input.source.buildRequest

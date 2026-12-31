@@ -292,7 +292,8 @@ function countRunRecordsExportEntries(
 		runRecords.jobRunObservability.length +
 		runRecords.packageRunSuccesses.length +
 		runRecords.activationMilestones.length +
-		(runRecords.skillReads?.length ?? 0)
+		(runRecords.skillReads?.length ?? 0) +
+		(runRecords.buildEvents?.length ?? 0)
 	)
 }
 
@@ -318,6 +319,7 @@ function formatRunRecordsExportSectionItems(page: RunRecordsExportPayload) {
 			activationMilestone,
 		})),
 		...(page.skillReads ?? []).map((skillRead) => ({ skillRead })),
+		...(page.buildEvents ?? []).map((buildEvent) => ({ buildEvent })),
 	]
 }
 

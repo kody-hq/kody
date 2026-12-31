@@ -121,6 +121,7 @@ type File =
 	| { path: string; readBytes: () => Promise<Buffer | null> }
 export async function buildContextAssets(input: {
 	signal?: AbortSignal
+	onOutput?: (line: string) => void
 	upload: (root: string) => Promise<void>
 	manifestSha256: string
 	tree: Array<File>
@@ -203,7 +204,13 @@ export async function buildContextAssets(input: {
 		try {
 			const root = await realpath(await mkdtemp(join(tmpdir(), 'kody-output-')))
 			try {
-				await runAssetBuilder(launch, root, input.directory, input.signal)
+				await runAssetBuilder(
+					launch,
+					root,
+					input.directory,
+					input.signal,
+					input.onOutput,
+				)
 				input.signal?.throwIfAborted()
 				await input.upload(root)
 			} finally {
@@ -222,6 +229,7 @@ async function runAssetBuilder(
 	root: string,
 	directory: string,
 	signal?: AbortSignal,
+	onOutput?: (line: string) => void,
 ) {
 	signal?.throwIfAborted()
 	const child = spawn(launch.file, launch.argv, {
@@ -246,8 +254,21 @@ async function runAssetBuilder(
 		stop()
 	}, 480000)
 	let log = ''
+	// The sandbox directs both package-manager pipes to stderr. stdout
+	// is a binary asset protocol and must never be logged.
+	let partial = ''
 	child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
 		log = (log + chunk).slice(-4096)
+		if (!onOutput) return
+		for (const fragment of chunk.split(/(?<=\n)/)) {
+			if (partial.length <= 16384) partial += fragment
+			if (!fragment.endsWith('\n')) continue
+			onOutput(partial.replace(/\r?\n$/, ''))
+			partial = ''
+		}
+	})
+	child.stderr.once('end', () => {
+		if (partial) onOutput?.(partial)
 	})
 	// A script can leave a background process holding the output pipes open.
 	child.once('exit', stop)
@@ -261,8 +282,16 @@ async function runAssetBuilder(
 			}),
 		])
 		signal?.throwIfAborted()
-		if (failure || code !== 0)
+		if (failure || code !== 0) {
+			onOutput?.(
+				'[error] ' +
+					(failure ||
+						(typeof code === 'number'
+							? 'Asset build exited with code ' + code + '.'
+							: 'The asset build stopped.')),
+			)
 			throw new Error(failure || 'Asset build failed. ' + log)
+		}
 	} finally {
 		signal?.removeEventListener('abort', stop)
 		clearTimeout(timer)

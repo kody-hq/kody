@@ -1153,8 +1153,10 @@ test('heavy check phases run in throwaway isolates when the env has the bindings
 		},
 	)
 	const { kv, namespace, env } = isolatedEnv(runIsolatedCheckPhase)
+	const onCheckBatch = vi.fn(async () => {})
 	const resultPromise = runChecks(files, {
 		env,
+		onCheckBatch,
 		baseUrl: '/',
 		userId: ownerIdFromStored('user-123'),
 	})
@@ -1233,6 +1235,11 @@ test('heavy check phases run in throwaway isolates when the env has the bindings
 	const chunkSizes = phaseRequests
 		.filter((request) => request.phase === 'bundle-chunk')
 		.map((request) => (request.bundleTargets as Array<unknown>).length)
+	expect(onCheckBatch).toHaveBeenCalledTimes(chunkSizes.length)
+	expect(onCheckBatch).toHaveBeenCalledWith(
+		{ kind: 'bundle', index: 1, total: chunkSizes.length },
+		{ ok: true, message: 'chunk ok' },
+	)
 	const totalTargets = chunkSizes.reduce((sum, size) => sum + size, 0)
 	expect(totalTargets).toBeGreaterThanOrEqual(6)
 	expect(Math.max(...chunkSizes)).toBeLessThanOrEqual(isolatedBundleChunkSize)

@@ -354,6 +354,13 @@ test('run_records section exports runs, ledger, and dedicated state and pages ac
 		actorId: 'person-1',
 		filePath: 'skills/writing/SKILL.md',
 	}
+	const buildEvent = {
+		workflowId: workflowProjection.id,
+		seq: 1,
+		at: '2026-01-01T00:04:00Z',
+		phase: 'checks',
+		message: 'Checking repository.',
+	}
 	const fullPage = {
 		runs: [run],
 		logs,
@@ -363,6 +370,7 @@ test('run_records section exports runs, ledger, and dedicated state and pages ac
 		packageRunSuccesses: [packageRunSuccess],
 		activationMilestones: [activationMilestone],
 		skillReads: [skillRead],
+		buildEvents: [buildEvent],
 		nextStartAfter: null as string | null,
 		truncated: false,
 	}
@@ -397,7 +405,7 @@ test('run_records section exports runs, ledger, and dedicated state and pages ac
 
 	const accountExport = await exportUserA(env)
 	// One run plus one row from each RunLog export phase.
-	expect(accountExport.manifest.sections.run_records?.count).toBe(7)
+	expect(accountExport.manifest.sections.run_records?.count).toBe(8)
 	expect(accountExport.durableObjects.runRecords).toEqual(fullPage)
 
 	const section = await read('run_records')
@@ -410,9 +418,10 @@ test('run_records section exports runs, ledger, and dedicated state and pages ac
 		{ packageRunSuccess },
 		{ activationMilestone },
 		{ skillRead },
+		{ buildEvent },
 	])
 
-	// The personal manifest counts one run. The page also has six tagged
+	// The personal manifest counts one run. The page also has seven tagged
 	// items, including the ledger. Keep the original count and MCP field names.
 	const ownerId = ownerIdFromStored('user-aaa')
 	const capture = async (generatedAt: string) => {
@@ -509,6 +518,7 @@ test('run_records section exports runs, ledger, and dedicated state and pages ac
 		packageRunSuccesses: [],
 		activationMilestones: [],
 		skillReads: [],
+		buildEvents: [],
 	}
 	exportRuns
 		.mockResolvedValueOnce({

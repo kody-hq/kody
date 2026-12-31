@@ -3745,3 +3745,83 @@ test('a stale capability record cannot send a sandboxed run to an older live dae
 	).toEqual({ outcome: 'rejected', code: 'sandbox_daemon_outdated' })
 	ws.close()
 })
+
+test('context output follows the active publish lease, ignores other destinations and resumes by line offset', async () => {
+	const { runLogRpc } = await import('#worker/run-records/service.ts')
+	const owner = ownerIdFromStored('org_test')
+	const rpc = runLogRpc({ env, userId: owner })
+	const id = 'dynwf-context-' + crypto.randomUUID()
+	const projection = {
+		sourceType: 'inline' as const,
+		workflowName: 'packagePublishExternalPush',
+		isPackageBuild: true,
+		bindingName: 'DYNAMIC_CALLABLE_WORKFLOWS',
+		runAt: new Date().toISOString(),
+		status: 'running',
+	}
+	for (const name of [id, id + '-other']) {
+		await rpc.upsertWorkflowProjection({
+			...projection,
+			id: name,
+			idempotencyKey: name,
+		})
+	}
+	const ecid = 'ec_build_stream'
+	const { stub, next, send, ws } = await connect(ecid)
+	const read = async (workflow = id) =>
+		(
+			await rpc.readBuildSnapshot({
+				owner,
+				id: workflow,
+				includeAttempts: true,
+			})
+		)?.events.flatMap((e) => e.output?.map((line) => line.message) ?? [])
+	for (const publish of [false, true]) {
+		const runId = publish ? 'context-publish' : 'context-code'
+		const dispatched = stub.dispatch({
+			request: runRequest(runId),
+			lease: {
+				...lease(ecid, runId),
+				sharedRun: false,
+				...(publish ? { buildWorkflowId: id } : {}),
+			},
+			runRecord: null,
+			position: 1,
+		})
+		const request = await next('run.request')
+		await send('run.log', { runId, offset: 0, lines: ['before commit'] })
+		await send('run.accept', { runId }, { re: request.seq })
+		expect(await dispatched).toEqual({ outcome: 'committed' })
+		await next('run.commit')
+		const body = { runId, offset: 0, workflowId: id + '-other' }
+		await send('run.log', {
+			...body,
+			lines: [publish ? 'building' : 'ordinary execute'],
+		})
+		if (publish) {
+			await expect.poll(() => read()).toEqual(['building'])
+			await send('run.log', { ...body, lines: ['building', 'done'] })
+			await send('run.log', {
+				...body,
+				offset: 2,
+				lines: ['uploaded'],
+				upload: { done: 1, total: 2 },
+			})
+			await send('run.log', {
+				...body,
+				offset: 3,
+				lines: ['sealed'],
+				upload: { done: 2, total: 2 },
+			})
+		}
+		await send('run.result', { runId, isError: false, content: [] })
+		await next('run.result.ack')
+		expect(await stub.awaitResult({ runId, waitMs: 1000 })).toMatchObject({
+			state: 'succeeded',
+		})
+		await send('run.log', { ...body, offset: 4, lines: ['too late'] })
+	}
+	expect(await read(id + '-other')).toEqual([])
+	expect(await read()).toEqual(['building', 'done', 'uploaded', 'sealed'])
+	ws.close()
+})

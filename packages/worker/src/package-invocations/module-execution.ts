@@ -162,6 +162,7 @@ export type SavedPackageModuleRunInput = {
 	 * webhook callers pass the background budget for their export invocations.
 	 */
 	executorTimeoutMs?: number | null
+	onConsole?: (lines: Array<string>) => Promise<void>
 	/** Parent execute deadline for cooperative cancellation of nested invokes. */
 	signal?: AbortSignal
 	/**
@@ -476,6 +477,7 @@ export async function runSavedPackageModuleOnce(
 			input.params,
 			{
 				executorTimeoutMs,
+				...(input.onConsole ? { onConsole: input.onConsole } : {}),
 				signal: input.signal,
 				assertCanDispatch: input.assertCanDispatch,
 				...(input.executionRouting || executionTarget

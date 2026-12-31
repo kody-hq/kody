@@ -69,6 +69,13 @@ vi.mock('#worker/package-invocations/service.ts', () => ({
 }))
 
 const publishRunMocks = vi.hoisted(() => ({
+	reportProgress: vi.fn(
+		async (
+			_input: Parameters<
+				typeof RunRecordsServiceModule.setWorkflowProjectionProgress
+			>[0],
+		) => ({ ok: true as const }),
+	),
 	routeDurablePublishBuild: vi.fn(),
 	publishReconciledPush: vi.fn(),
 	backOffReconciledPush: vi.fn(),
@@ -117,6 +124,7 @@ vi.mock('#worker/identity/background-mcp-user.ts', () => ({
 }))
 
 vi.mock('#worker/run-records/service.ts', () => ({
+	setWorkflowProjectionProgress: publishRunMocks.reportProgress,
 	findCompetingPackagePublishes: async () => [],
 	beginRunRecord: (
 		...args: Parameters<typeof RunRecordsServiceModule.beginRunRecord>
@@ -1557,6 +1565,36 @@ test('a durable publish routes its build in its own step and publishes with the 
 		publish_build_id: 'build-1',
 		expected_head: 'commit-new',
 	})
+})
+
+test('a publish retry reports its wait and a failed progress write never fails the build', async () => {
+	const { run, invoke, created } = await queuePublishRun({
+		publish_build_id: 'uploaded',
+	})
+	publishRunMocks.reportProgress.mockClear()
+	publishRunMocks.reportProgress.mockRejectedValueOnce(
+		new Error('progress storage offline'),
+	)
+	invoke.mockResolvedValueOnce({
+		result: undefined,
+		error: 'Error: transient failure',
+		logs: [],
+	})
+	await run()
+	expect(publishRunMocks.reportProgress).toHaveBeenCalledWith(
+		expect.objectContaining({
+			id: created.id,
+			progress: {
+				phase: 'retry',
+				message: 'Publish attempt 1 failed. Waiting to retry.',
+			},
+		}),
+	)
+	expect(invoke).toHaveBeenCalledTimes(2)
+	expect(invoke.mock.calls[1]?.[4]).toMatchObject({
+		buildWorkflowId: created.id,
+	})
+	expect(findRun(created.id)?.status).toBe('complete')
 })
 
 test('a durable publish with an uploaded build does not route', async () => {

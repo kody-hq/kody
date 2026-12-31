@@ -1,6 +1,5 @@
 import { timeBindingCalls } from '#worker/binding-round-trip-timing.ts'
 import { redactGuestClaimLinks } from '#universal/guest-claim-link.ts'
-import type { SkillReadEvent } from '#universal/skill-metrics.ts'
 import {
 	buildWorkspaceRunCharts,
 	workspaceChartWindow,
@@ -41,6 +40,7 @@ import type {
 import type {
 	BulkUpdateRunErrorTriageFilter,
 	BulkUpdateRunErrorTriageResult,
+	ExportRunsResult,
 	PackageInvocationClaimInput,
 	PackageInvocationLedgerKey,
 	PackageInvocationLedgerRecord,
@@ -231,7 +231,7 @@ function getErrorFields(error: unknown) {
  * level so readers can filter and colour by it instead of pattern-matching
  * message text.
  */
-function splitLeveledLogMessage(message: string): {
+export function splitLeveledLogMessage(message: string): {
 	level: RunLogLevel
 	message: string
 } {
@@ -1867,18 +1867,7 @@ export async function exportRunRecords(input: {
 	userId: OwnerId
 	pageSize?: number
 	startAfter?: string | null
-}): Promise<{
-	runs: Array<RunRecord>
-	logs: Array<RunRecordLog>
-	packageInvocations: Array<PackageInvocationLedgerRecord>
-	workflowProjections: Array<WorkflowProjectionRecord>
-	jobRunObservability: Array<JobRunObservabilityRecord>
-	packageRunSuccesses: Array<PackageRunSuccessRecord>
-	activationMilestones: Array<ActivationMilestoneRecord>
-	skillReads: Array<SkillReadEvent>
-	nextStartAfter: string | null
-	truncated: boolean
-}> {
+}): Promise<ExportRunsResult> {
 	if (!runLogBinding(input.env)) {
 		return {
 			runs: [],
@@ -1889,6 +1878,7 @@ export async function exportRunRecords(input: {
 			packageRunSuccesses: [],
 			activationMilestones: [],
 			skillReads: [],
+			buildEvents: [],
 			nextStartAfter: null,
 			truncated: false,
 		}
@@ -1915,6 +1905,7 @@ export async function exportRunRecords(input: {
 		packageRunSuccesses: page.packageRunSuccesses ?? [],
 		activationMilestones: page.activationMilestones ?? [],
 		skillReads: page.skillReads ?? [],
+		buildEvents: page.buildEvents ?? [],
 	}
 }
 

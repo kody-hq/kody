@@ -1,6 +1,7 @@
 import type { OrgHostClient } from '../org-host/loader.ts'
 import { narrowStoredRole } from '#worker/orgs/admin-role-rules.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { recordServerTiming } from '#worker/request-context.ts'
 import {
 	type AutomationExecution,
@@ -152,6 +153,7 @@ import { inlineWorkflowNameFallback } from '#universal/workflow-display.ts'
 import {
 	activeWorkflowStatusValues,
 	terminalWorkflowStatusValues,
+	workflowStatusRefreshTtlMs,
 	type WorkflowRunStatus,
 	terminalInlineWorkflowErrorPrefix,
 } from './workflow-statuses.ts'
@@ -298,6 +300,7 @@ type WorkflowPayloadFields =
 		: never
 
 export type WorkflowRunInspection = {
+	isPackageBuild?: boolean
 	id: string
 	userId: OwnerId
 	bindingName: WorkflowBindingName
@@ -529,7 +532,7 @@ function workflowStartedBy(
 	})
 }
 const maxPackageWorkflowParamsJsonBytes = 16 * 1024
-const workflowStatusRefreshTtlMs = 30_000
+
 const knownWorkflowStatusValues = [
 	...activeWorkflowStatusValues,
 	...terminalWorkflowStatusValues,
@@ -1074,6 +1077,7 @@ function mapWorkflowProjectionToInspection(
 			: null
 	return {
 		id: projection.id,
+		...(projection.isPackageBuild ? { isPackageBuild: true } : {}),
 		userId,
 		bindingName: normalizeWorkflowBindingName(projection.bindingName),
 		sourceType: projection.sourceType,
@@ -1192,6 +1196,22 @@ export async function getPackageRunForUser(input: {
 		: null
 }
 
+// The workflow name and idempotency key are both caller-selectable. Tag
+// builds using the same dispatch checks as the engine while we still have
+// the original code and lineage. A status refresh has neither.
+function packageBuildMarker(
+	payload: WorkflowPayloadFields | DynamicCallableWorkflowPayload,
+) {
+	if (!('lineage' in payload)) return undefined
+	return (
+		(payload.sourceType === 'inline' &&
+			isPublishWorkflow(payload) &&
+			isDurablePublishWorkflowCode(payload.code)) ||
+		isPackageCheckWorkflow(payload) ||
+		isReconciledPushPublishWorkflow(payload)
+	)
+}
+
 type WorkflowProjectionWrite = WorkflowRunStatusWrite & {
 	id: string
 	payload: WorkflowPayloadFields
@@ -1217,6 +1237,7 @@ function buildWorkflowProjectionUpsert(
 	const provenance = workflowPayloadProvenance(input.payload)
 	return {
 		id: input.id,
+		isPackageBuild: packageBuildMarker(input.payload),
 		bindingName: dynamicCallableWorkflowsBindingName,
 		sourceType: input.payload.sourceType,
 		packageId: provenance?.packageId ?? null,
@@ -2555,7 +2576,11 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					typedStep,
 				)
 			} else {
-				const runPayload = await this.withRoutedPublishBuild(payload, typedStep)
+				const runPayload = await this.withRoutedPublishBuild(
+					payload,
+					typedStep,
+					event.instanceId,
+				)
 				result = await typedStep.do(
 					workflowInvokeStepName(runPayload),
 					workflowStepDoConfig,
@@ -2678,6 +2703,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 	private async withRoutedPublishBuild(
 		payload: DynamicCallableWorkflowPayload,
 		typedStep: DynamicCallableWorkflowStep,
+		instanceId: string,
 	): Promise<DynamicCallableWorkflowPayload> {
 		if (
 			payload.sourceType !== 'inline' ||
@@ -2721,11 +2747,23 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			'route publish build',
 			publishRouteStepDoConfig,
 			async () => {
+				await setWorkflowProjectionProgress({
+					env: this.env,
+					userId: payload.userId,
+					id: instanceId,
+					progress: {
+						phase: 'route',
+						message: 'Selecting a builder and preparing the commit.',
+					},
+				}).catch((error: unknown) =>
+					console.warn('Could not record build routing', error),
+				)
 				const { routeDurablePublishBuild } =
 					await import('#worker/publish-offload/durable-publish-route.ts')
 				try {
 					return await routeDurablePublishBuild({
 						env: this.env,
+						buildWorkflowId: instanceId,
 						callerContext: createMcpCallerContext({
 							baseUrl: getAppBaseUrl({ env: this.env }),
 							executionOrigin: 'background',
@@ -2815,7 +2853,18 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				async () => {
 					const publishResult = await publishReconciledPush({
 						env: this.env,
+						buildWorkflowId: instanceId,
 						userId: payload.userId,
+						reportProgress: async (progress) => {
+							await setWorkflowProjectionProgress({
+								env: this.env,
+								userId: payload.userId,
+								id: instanceId,
+								progress,
+							}).catch((error: unknown) =>
+								console.warn('Could not record publish progress', error),
+							)
+						},
 						params,
 					})
 					let result: typeof publishResult | PublishDeduplicatedResult =
@@ -2887,6 +2936,38 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			storageContext: null,
 			source: await workflowRequestSource(this.env.APP_DB, payload),
 		})
+		const { packageContext, enqueuedCommit } = payload
+		if (packageContext?.sourceId && enqueuedCommit) {
+			return await typedStep.do(
+				'check saved commit',
+				workflowStepDoConfig,
+				async () => {
+					const { runCommitCheck } = await import('./build-commit-check.ts')
+					const request = callerContext.request
+					if (!request || request.org.id !== payload.userId)
+						throw ownerOutcomeWorkflowStepError(
+							'The repository is unavailable.',
+						)
+					try {
+						return await runCommitCheck(this.env, request, instanceId, {
+							packageId: packageContext.packageId,
+							sourceId: packageContext.sourceId!,
+							commit: enqueuedCommit,
+							...(typeof payload.params?.gitRef === 'string'
+								? { gitRef: payload.params.gitRef }
+								: {}),
+							...(typeof payload.params?.rerunOf === 'string'
+								? { rerunOf: payload.params.rerunOf }
+								: {}),
+						})
+					} catch (error) {
+						if (error instanceof McpCallerError)
+							throw ownerOutcomeWorkflowStepError(error.message)
+						throw error
+					}
+				},
+			)
+		}
 		return await runPackageCheckWorkflow({
 			env: this.env,
 			userId: payload.userId,
@@ -3279,6 +3360,16 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		let logs: Array<string> | undefined
 		const durablePublish =
 			isPublishWorkflow(payload) && isDurablePublishWorkflowCode(payload.code)
+		const reportPublishProgress = async (phase: string, message: string) => {
+			await setWorkflowProjectionProgress({
+				env: this.env,
+				userId: payload.userId,
+				id: instanceId,
+				progress: { phase, message },
+			}).catch((error: unknown) =>
+				reportHandledError('publish-progress', error),
+			)
+		}
 		try {
 			const result = await runModuleWithRegistry(
 				this.env,
@@ -3297,14 +3388,21 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					...(durablePublish
 						? {
 								platformCode: true,
+								buildWorkflowId: instanceId,
+								onConsole: (
+									await import('#worker/run-records/build-progress.ts')
+								).buildConsoleReporter(
+									this.env,
+									payload.userId,
+									instanceId,
+									runHandle?.id,
+								),
 								reportProgress: async (update: McpProgressUpdate) => {
 									if (!update.message) return
-									await setWorkflowProjectionProgress({
-										env: this.env,
-										userId: payload.userId,
-										id: instanceId,
-										progress: { phase: 'publish', message: update.message },
-									})
+									await reportPublishProgress(
+										update.phase ?? 'publish',
+										update.message,
+									)
 								},
 							}
 						: {}),
@@ -3465,6 +3563,16 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 						: failure,
 				skipErrorSubscriptions: willRetry,
 			})
+			if (durablePublish && willRetry) {
+				await reportPublishProgress(
+					'retry',
+					stepCtx?.attempt != null
+						? 'Publish attempt ' +
+								stepCtx.attempt +
+								' failed. Waiting to retry.'
+						: 'Publish failed. Waiting to retry.',
+				)
+			}
 			await this.markRetryableWorkflowRunIgnored({
 				userId: payload.userId,
 				runId: runHandle?.id,

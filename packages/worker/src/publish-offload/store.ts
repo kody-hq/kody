@@ -185,8 +185,8 @@ function timingSafeEqualHex(a: string, b: string) {
 }
 
 /**
- * The upload ticket is the build's job token: it can add chunks to and seal
- * this one build, nothing else, and it is useless once the build is sealed
+ * The upload ticket can send builder output, upload chunks and seal this
+ * one build. It cannot add output or chunks once the build is sealed
  * or expired. It grants no permission; publishing still needs the
  * publisher's own `package:write`.
  */

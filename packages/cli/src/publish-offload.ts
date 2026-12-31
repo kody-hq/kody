@@ -1,3 +1,4 @@
+import { localBuildOutput } from './local-build-output.js'
 import { discoverAssets, uploadAssets } from './publish-assets.js'
 import { createInterface } from 'node:readline/promises'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -109,6 +110,7 @@ async function buildThenPublish(input: {
 			source_root?: string
 			manifest_path?: string
 			upload_ticket?: string
+			stream_output?: boolean
 			context_name?: string
 		}
 	let created = await createBuild()
@@ -122,6 +124,13 @@ async function buildThenPublish(input: {
 			if (!created.upload_ticket) {
 				throw new Error('Kody did not return an upload ticket for this build.')
 			}
+			const uploadUrl = publishBuildUploadUrl(input.apiUrl, created.upload_path)
+			const output = created.stream_output
+				? localBuildOutput(input.fetchFn ?? fetch, {
+						uploadUrl,
+						ticket: created.upload_ticket,
+					})
+				: undefined
 			try {
 				const built = await runLocalPublishBuild({
 					dir: input.cwd,
@@ -138,10 +147,16 @@ async function buildThenPublish(input: {
 							? { manifestPath: created.manifest_path }
 							: {}),
 						userId: '',
-						uploadUrl: publishBuildUploadUrl(input.apiUrl, created.upload_path),
+						uploadUrl,
 						ticket: created.upload_ticket,
 					},
-					log,
+					log: (line) => {
+						log(line)
+						output?.line(line)
+					},
+					...(output
+						? { onOutput: output.line, flushOutput: () => output.finish() }
+						: {}),
 					...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
 					...(input.loadBuilder ? { loadBuilder: input.loadBuilder } : {}),
 				})
@@ -150,6 +165,7 @@ async function buildThenPublish(input: {
 				)
 				break
 			} catch (error) {
+				await output?.finish(true)
 				if (!(error instanceof PublishBuilderNotFoundError)) throw error
 				const waitMs = publishBuilderRetryDelaysMs[retry]
 				if (waitMs === undefined) {

@@ -319,6 +319,8 @@ type DynamicWorkerExecutorInput = {
 	onWorkerId?: (workerId: string) => void
 	assertCanDispatch?: () => Promise<void>
 	onEvaluateDispatched?: (moduleChars: number, paramsChars: number) => void
+	/** Per-evaluation host receiver. Never captured in a cached worker. */
+	onConsole?: (lines: Array<string>) => Promise<void>
 	/**
 	 * Capped unique-worker-day claim. Awaited before the worker loads, so a
 	 * throw (plan limit) stops the run without a load. Must record the
@@ -862,6 +864,8 @@ export function createExecuteExecutor(input: {
 	onWorkerId?: (workerId: string) => void
 	assertCanDispatch?: () => Promise<void>
 	onEvaluateDispatched?: (moduleChars: number, paramsChars: number) => void
+	/** Per-evaluation host receiver. Never captured in a cached worker. */
+	onConsole?: (lines: Array<string>) => Promise<void>
 	/** Capped unique-worker-day claim awaited before load (hosted execute). */
 	claimWorkerDay?: ClaimWorkerDay
 	/**
@@ -917,6 +921,7 @@ export function createExecuteExecutor(input: {
 		onWorkerId: input.onWorkerId,
 		assertCanDispatch: input.assertCanDispatch,
 		onEvaluateDispatched: input.onEvaluateDispatched,
+		onConsole: input.onConsole,
 		claimWorkerDay: input.claimWorkerDay,
 		waitUntil: input.waitUntil,
 	})
@@ -955,6 +960,7 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 				normalizedCode,
 				providers,
 				shadowGlobalThis,
+				streamConsole: !!input.onConsole,
 				timeoutMs: input.timeout,
 				excludedHostname,
 			})
@@ -993,6 +999,7 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 							code: normalizedCode,
 							providers: providers.map((provider) => provider.name).sort(),
 							shadowGlobalThis,
+							...(input.onConsole ? { streamConsole: true } : {}),
 						}),
 					},
 				},
@@ -1114,6 +1121,30 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 									sideEffects,
 									grantedSecretAuthorityPackageIds,
 								)
+								const onConsole = input.onConsole
+								if (onConsole) {
+									// A dotted name cannot collide with a provider. This observer
+									// has no package tools and never counts as an external write.
+									let remaining = 4096
+									dispatchers['kody.console'] = new ToolDispatcher({
+										async write(lines: unknown) {
+											if (
+												!executionState.active ||
+												signal.aborted ||
+												remaining <= 0 ||
+												!Array.isArray(lines) ||
+												lines.length > 32 ||
+												!lines.every(
+													(line) =>
+														typeof line === 'string' && line.length <= 65536,
+												)
+											)
+												return
+											remaining -= lines.length
+											await onConsole(lines)
+										},
+									})
+								}
 								const packageBindings = createPackageBindingStubs({
 									grantedPackageIds: grantedSecretAuthorityPackageIds,
 									createPackageFetcher: input.createPackageFetcher,
@@ -1495,10 +1526,38 @@ function createPackageBindingSandboxSource() {
 	]
 }
 
+// Coalesce a synchronous burst in one microtask. There is at most one
+// outstanding RPC. The ordinary result still owns the full console buffer.
+// Dropping telemetry must never change the outcome of sandbox code.
+const streamConsoleSource = [
+	'    let nextOutput = 0;',
+	'    let sendingOutput = true;',
+	'    __kodyConsoleContext.flush = () => {',
+	'      if (__kodyConsoleContext.pending || !sendingOutput) return;',
+	'      __kodyConsoleContext.pending = Promise.resolve().then(async () => {',
+	'        try {',
+	'          while (nextOutput < __logs.length && nextOutput < 4096) {',
+	'            const batch = [];',
+	'            let size = 0;',
+	'            while (nextOutput < __logs.length && nextOutput < 4096 && batch.length < 32 && size < 65536) {',
+	'              const line = __logs[nextOutput++];',
+	'              size += line.length;',
+	'              batch.push(line.length > 65536 ? "[warn] Oversized console entry omitted from live output." : line);',
+	'            }',
+	'            await __dispatchers["kody.console"].call("write", JSON.stringify([batch]));',
+	'          }',
+	'          if (nextOutput >= 4096) sendingOutput = false;',
+	'        } catch { sendingOutput = false; }',
+	'        finally { __kodyConsoleContext.pending = null; }',
+	'      });',
+	'    };',
+]
+
 function createExecutorModule(input: {
 	normalizedCode: string
 	providers: Array<ResolvedProvider>
 	shadowGlobalThis: boolean
+	streamConsole?: boolean
 	timeoutMs: number
 	excludedHostname?: string
 }) {
@@ -1591,7 +1650,9 @@ function createExecutorModule(input: {
 		'  (globalThis[__kodyNativeConsoleSymbol] = globalThis.console);',
 		'const __kodyCaptureConsole = (method, prefix) => (...a) => {',
 		'  const ctx = __kodyReflectApplyCaptured(__kodyAlsGetStoreCaptured, __kodyEvaluateConsoleStorage, []);',
-		'  if (ctx?.active) { ctx.logs.push(prefix + a.map(String).join(" ")); return; }',
+		input.streamConsole
+			? '  if (ctx?.active) { ctx.logs.push(prefix + a.map(String).join(" ")); ctx.flush(); return; }'
+			: '  if (ctx?.active) { ctx.logs.push(prefix + a.map(String).join(" ")); return; }',
 		'  return __kodyReflectApplyCaptured(__kodyNativeConsole[method], __kodyNativeConsole, a);',
 		'};',
 		'// A fresh console per call undoes user overwrites from earlier calls.',
@@ -1615,6 +1676,7 @@ function createExecutorModule(input: {
 		'    const __kodyPackageMcpFactoryRef = { create: null };',
 		`    const __kodyPackageBindings = __kodyCreateSandboxPackageBindings(__kodyPackageBindingStubs, __dispatchers.${hostSideEffectProviderName} ?? null, __kodyPackageMcpFactoryRef, __kodyFetchRecordFailures, __kodyLogLegacyCredentialWarning);`,
 		'    const __kodyConsoleContext = { logs: __logs, active: true };',
+		...(input.streamConsole ? streamConsoleSource : []),
 		'    globalThis.console = __kodyCreateCaptureConsole();',
 		'    return __kodyEvaluateConsoleStorage.run(__kodyConsoleContext, () => __kodyEvaluateFetchStorage.run({ fetch: __kodyRunFetch, dispatchers: __dispatchers }, async () => {',
 		...sandboxGlobalLines,
@@ -1653,6 +1715,9 @@ function createExecutorModule(input: {
 		'    } finally {',
 		'      clearTimeout(__timeoutId);',
 		'      __kodyConsoleContext.active = false;',
+		...(input.streamConsole
+			? ['      await __kodyConsoleContext.pending;']
+			: []),
 		'    }',
 		'    }));',
 		'  }',
@@ -1667,6 +1732,7 @@ export async function createExecutorModuleSource({
 	code: string
 	providers: Array<ResolvedProvider>
 	shadowGlobalThis: boolean
+	streamConsole?: boolean
 	timeoutMs: number
 	excludedHostname?: string
 }) {

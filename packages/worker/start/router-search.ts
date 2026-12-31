@@ -22,6 +22,8 @@ const listParams = new Set([
 function isTextParam(name: string) {
 	return (
 		name === 'work' ||
+		name === 'repo' ||
+		name === 'q' ||
 		name === 'app' ||
 		listParams.has(name) ||
 		isCredentialApprovalListParam(name)

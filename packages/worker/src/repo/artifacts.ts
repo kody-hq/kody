@@ -1227,28 +1227,35 @@ export async function resolveArtifactSourceBranchTip(
 	return refs.find((ref) => ref.ref === fullRef)?.oid ?? null
 }
 
+/** The same user-visible refs serve the file browser and the build picker. */
+export async function listArtifactSourceNamedRefs(env: Env, repoId: string) {
+	const refs = await readArtifactSourceRefs(env, repoId, { peelTags: true })
+	return refs.flatMap(({ ref, oid, peeled }) => {
+		if (ref.startsWith('refs/tags/') && !ref.endsWith('^{}'))
+			return [{ ref, commit: peeled ?? oid }]
+		if (
+			ref.startsWith('refs/heads/') &&
+			!isSessionBranchRef(ref) &&
+			!isKodyOwnedBranchRef(ref) &&
+			ref !== 'refs/heads/kody-source-repair'
+		)
+			return [{ ref, commit: oid }]
+		return []
+	})
+}
+
 /** Resolve an exact advertised branch or tag, preferring an eligible branch over a same-named tag. */
 export async function resolveArtifactSourceNamedRef(
 	env: Env,
 	repoId: string,
 	name: string,
 ): Promise<string | null> {
-	const refs = await readArtifactSourceRefs(env, repoId, { peelTags: true })
+	const refs = await listArtifactSourceNamedRefs(env, repoId)
 	const branch = name.startsWith('refs/') ? name : `refs/heads/${name}`
 	const tag = name.startsWith('refs/') ? name : `refs/tags/${name}`
-	const oid = (ref: string) => refs.find((entry) => entry.ref === ref)?.oid
-	const branchOid =
-		branch.startsWith('refs/heads/') &&
-		!isSessionBranchRef(branch) &&
-		!isKodyOwnedBranchRef(branch) &&
-		branch !== 'refs/heads/kody-source-repair'
-			? oid(branch)
-			: null
-	const tagRef =
-		tag.startsWith('refs/tags/') && !tag.endsWith('^{}')
-			? refs.find((entry) => entry.ref === tag)
-			: undefined
-	return branchOid ?? tagRef?.peeled ?? tagRef?.oid ?? null
+	const commit = (ref: string) =>
+		refs.find((entry) => entry.ref === ref)?.commit
+	return commit(branch) ?? commit(tag) ?? null
 }
 
 async function readArtifactSourceRefs(

@@ -87,6 +87,24 @@ export function commandCatalog(
 						icon: item.icon,
 					})
 		}
+	if (
+		org &&
+		groups.some((group) =>
+			group.items.some((item) => item.id === 'repositories'),
+		)
+	) {
+		const href = routes.orgBuilds.href({ orgSlug: org.slug })
+		commands.push({
+			id: href,
+			title: 'Builds',
+			subtitle: '@' + org.slug,
+			href,
+			kind: 'page',
+			icon: 'terminal',
+			keywords: 'ci pipeline checks runs logs publish repositories',
+			context: pathname.startsWith(href),
+		})
+	}
 	for (const workspace of session.organizations ?? [])
 		commands.push({
 			id: `workspace:${workspace.slug}`,

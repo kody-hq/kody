@@ -531,6 +531,7 @@ export async function buildKodyToolContext(
 		proxyMcpTool?: { host: OrgHostClient; serverName: string; toolName: string }
 		capabilityRegistry?: BuiltCapabilityRegistry
 		reportProgress?: McpReportProgress
+		buildWorkflowId?: string
 		waitUntil?: (promise: Promise<unknown>) => void
 		openApiPrincipal?: CapabilityOpenApiPrincipal
 		localExecuteHop?: true
@@ -635,6 +636,9 @@ export async function buildKodyToolContext(
 						capability.handler(toolArgs, {
 							env,
 							callerContext,
+							...(options?.buildWorkflowId
+								? { buildWorkflowId: options.buildWorkflowId }
+								: {}),
 							...(options?.reportProgress
 								? { reportProgress: options.reportProgress }
 								: {}),
@@ -985,6 +989,7 @@ async function buildKodyProvider(
 		skipCapabilityRegistry?: boolean
 		capabilityRegistry?: BuiltCapabilityRegistry
 		reportProgress?: McpReportProgress
+		buildWorkflowId?: string
 		waitUntil?: (promise: Promise<unknown>) => void
 		credentialClientBinding?: string
 	},
@@ -1115,6 +1120,8 @@ export async function runModuleWithRegistry(
 		 * human-friendly phase messages aligned with `serverTiming` names.
 		 */
 		reportProgress?: McpReportProgress
+		buildWorkflowId?: string
+		onConsole?: (lines: Array<string>) => Promise<void>
 		credentialCallMap?: RunCredentialCallMap | null
 		taskModule?: ExecuteTaskModuleMode
 	},
@@ -1157,7 +1164,11 @@ export async function runModuleWithRegistry(
 			await recordExecuteInterpretableEvent(env, { source: code })
 		}
 		options?.executeTrace?.phase('bundle')
-		await reportExecutePhaseProgress(reportProgress, 'bundle')
+		await reportExecutePhaseProgress(
+			reportProgress,
+			'bundle',
+			options?.buildWorkflowId,
+		)
 		const bundleStartedAtMs = Date.now()
 		const taskModule = options?.taskModule
 		const bundled =
@@ -1584,6 +1595,8 @@ export async function runBundledModuleWithRegistry(
 		 */
 		waitUntil?: (promise: Promise<unknown>) => void
 		reportProgress?: McpReportProgress
+		buildWorkflowId?: string
+		onConsole?: (lines: Array<string>) => Promise<void>
 		/**
 		 * Host-side thin/glue class for ad-hoc execute. Set by
 		 * `runModuleWithRegistry` from the caller-authored source string.
@@ -2022,7 +2035,11 @@ export async function runBundledModuleWithRegistry(
 		// dynamic `import("kody:@...")` targets); keep a reference so error
 		// rewriting below scans the same module graph the sandbox executed.
 		options?.executeTrace?.phase('hydrate')
-		await reportExecutePhaseProgress(reportProgress, 'hydrate')
+		await reportExecutePhaseProgress(
+			reportProgress,
+			'hydrate',
+			options?.buildWorkflowId,
+		)
 		const hydrateStartedAtMs = Date.now()
 		const taskDispatch =
 			options?.taskModule && 'prepared' in options.taskModule
@@ -2087,7 +2104,11 @@ export async function runBundledModuleWithRegistry(
 			)
 		}
 		options?.executeTrace?.phase('provider-assembly')
-		await reportExecutePhaseProgress(reportProgress, 'provider-assembly')
+		await reportExecutePhaseProgress(
+			reportProgress,
+			'provider-assembly',
+			options?.buildWorkflowId,
+		)
 		const providerAssemblyStartedAtMs = Date.now()
 		const grantedPackageStorageIds = collectPackageStorageGrantIds({
 			packageContext: options?.packageContext ?? null,
@@ -2184,8 +2205,17 @@ export async function runBundledModuleWithRegistry(
 				null,
 			storageId: normalizedStorageContext?.storageId ?? null,
 		}
+		const onConsole = options?.onConsole
 		const executor = createExecuteExecutor({
 			env,
+			...(onConsole
+				? {
+						onConsole: (lines: Array<string>) =>
+							onConsole(
+								lines.map((line) => secretRedactor.redactLogMessage(line)),
+							),
+					}
+				: {}),
 			exports: options?.executorExports ?? workerExports,
 			platformCode: options?.platformCode,
 			timeoutMs: options?.executorTimeoutMs,
@@ -2346,6 +2376,7 @@ export async function runBundledModuleWithRegistry(
 			packageEventTools,
 			skipCapabilityRegistry: options?.skipCapabilityRegistry,
 			capabilityRegistry: options?.capabilityRegistry,
+			buildWorkflowId: options?.buildWorkflowId,
 			reportProgress,
 			waitUntil: options?.waitUntil,
 			...(credentialClientTools ? { credentialClientBinding } : {}),
@@ -2544,7 +2575,11 @@ ${runtimeHelperRuntimePropertySource}
 				...createRuntimeHelperExtraProviders(runtimeHelperContext),
 			]
 			options?.executeTrace?.phase('sandbox')
-			await reportExecutePhaseProgress(reportProgress, 'sandbox')
+			await reportExecutePhaseProgress(
+				reportProgress,
+				'sandbox',
+				options?.buildWorkflowId,
+			)
 			const sandboxStartedAtMs = Date.now()
 			let result: KodyExecuteResult
 			try {

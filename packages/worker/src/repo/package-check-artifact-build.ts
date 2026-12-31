@@ -1,4 +1,4 @@
-import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { noRuntimeArtifactsMessage } from '#universal/package-check-coverage.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import {
@@ -15,6 +15,7 @@ import {
 	isolatedArtifactRebuildChunkSize,
 	runChunkSplittingOnIsolateLimit,
 	runIsolatedArtifactRebuildWaves,
+	type ArtifactChunkObserver,
 	type IsolatedArtifactRebuildRunner,
 	type IsolatedArtifactRebuildTargetResult,
 } from './isolated-artifact-rebuild.ts'
@@ -79,6 +80,7 @@ export async function runPackageCheckArtifactBuild(input: {
 	onReuseScanDone?: () => Promise<void>
 	/** Called as build chunks (one throwaway isolate each) settle. */
 	onChunkDone?: (progress: { done: number; total: number }) => Promise<void>
+	onTargets?: ArtifactChunkObserver
 }): Promise<RepoCheckResult> {
 	const manifest = parseAuthoredPackageJson({
 		content: input.manifestContent,
@@ -93,8 +95,7 @@ export async function runPackageCheckArtifactBuild(input: {
 		return {
 			kind: 'bundle',
 			ok: true,
-			message:
-				'No runtime artifacts to build: the package has no entry points.',
+			message: noRuntimeArtifactsMessage,
 		}
 	}
 	return await buildStagedTargets({ ...input, allTargets })
@@ -123,6 +124,7 @@ async function buildStagedTargets(input: {
 	reuseSource?: Pick<EntitySourceRow, 'id' | 'manifest_path' | 'source_root'>
 	onReuseScanDone?: () => Promise<void>
 	onChunkDone?: (progress: { done: number; total: number }) => Promise<void>
+	onTargets?: ArtifactChunkObserver
 	allTargets: Array<PublishedPackageArtifactBuildTarget>
 	stagingKey: string
 }): Promise<RepoCheckResult> {
@@ -150,6 +152,12 @@ async function buildStagedTargets(input: {
 			const target = allTargets[index]
 			if (target) reusable.add(target)
 		}
+		if (reusable.size)
+			await input.onTargets?.([...reusable], {
+				ok: true,
+				message: 'Unchanged since the published commit.',
+				results: [],
+			})
 		await input.onReuseScanDone?.()
 	}
 	const targets = allTargets.filter((target) => !reusable.has(target))
@@ -209,14 +217,14 @@ async function buildStagedTargets(input: {
 			input.signal?.throwIfAborted()
 			return refreshStaging()
 		},
-		recordChunk: (chunk, result) => {
+		onChunkSettled: async (chunk, outcome) => {
 			doneChunks += 1
-			// Progress is best effort and must not hold up or fail the build.
-			void input
-				.onChunkDone?.({ done: doneChunks, total: totalChunks })
-				.catch((error: unknown) =>
-					reportHandledError('build-staged-targets-progress', error),
-				)
+			await Promise.all([
+				input.onTargets?.(chunk, outcome),
+				input.onChunkDone?.({ done: doneChunks, total: totalChunks }),
+			])
+		},
+		recordChunk: (chunk, result) => {
 			if (result.status === 'rejected') {
 				platformError ??= result.reason
 				return true

@@ -71,7 +71,8 @@ beforeEach(() => {
 	bucket = memoryBucket()
 	sqlite = new DatabaseSync(':memory:')
 	sqlite.exec(
-		`CREATE TABLE publish_builds (id TEXT PRIMARY KEY, commit_sha TEXT, status TEXT, message TEXT, expires_at TEXT, document_sha256 TEXT, updated_at TEXT)`,
+		`CREATE TABLE publish_builds (id TEXT PRIMARY KEY, commit_sha TEXT, status TEXT, message TEXT, expires_at TEXT, document_sha256 TEXT, updated_at TEXT,
+			origin TEXT NOT NULL DEFAULT 'cli', owner_user_id TEXT NOT NULL DEFAULT 'owner')`,
 	)
 	sqlite.exec(
 		`CREATE TABLE publish_build_chunks (build_id TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (build_id, sha256))`,
@@ -132,6 +133,17 @@ const chunk = new TextEncoder().encode('js\0export default 1')
 const transientListError = new Error(
 	'list: We encountered an internal error. Please try again. (10001)',
 )
+
+test('a local writer can retry a log batch after storage is unavailable', async () => {
+	await expect(
+		call(
+			'POST',
+			'/v1/publish-builds/' + row.id + '/log',
+			JSON.stringify({ lines: ['First message'], offset: 0 }),
+		),
+	).rejects.toMatchObject({ status: 503 })
+	expect(buildRow().status).toBe('uploading')
+})
 
 test('a retried chunk upload is a no-op and status lists it for resume', async () => {
 	const sha = await sha256Hex(chunk)

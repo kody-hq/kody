@@ -25,6 +25,10 @@ import {
 	type PackageCheckFiles,
 } from './package-check-files.js'
 import { publishBuildUploadUrl, ticketFetch } from './local-publish-build.js'
+import {
+	uploadedMessage,
+	type BuilderLine,
+} from './execution-context/build-output.js'
 import { packageGitEnv } from './package-git-env.js'
 
 const exec = promisify(execFile)
@@ -291,6 +295,7 @@ async function uploadAssetDirectory(
 	ticket: { ticket: string; uploadUrl: string },
 	fetchFn: typeof fetch,
 	signal?: AbortSignal,
+	onOutput?: BuilderLine,
 ) {
 	const { manifest } = assets
 	const call = (path: string, init: RequestInit) =>
@@ -304,6 +309,15 @@ async function uploadAssetDirectory(
 		headers: { 'content-type': 'application/json' },
 	})
 	const missing = new Set(prepared.body.missing as Array<string>)
+	const total = missing.size
+	const initial = { unit: 'asset' as const, done: 0, total }
+	onOutput?.(
+		total
+			? 'Uploading ' + total + (total === 1 ? ' asset.' : ' assets.')
+			: uploadedMessage(initial),
+		initial,
+	)
+	let lastUpdate = Date.now()
 	let uploaded = 0
 	for (const file of manifest.files) {
 		if (!missing.delete(file.sha256)) continue
@@ -327,11 +341,20 @@ async function uploadAssetDirectory(
 				break
 			} catch (error) {
 				signal?.throwIfAborted()
-				if (attempt >= 2) throw error
+				if (attempt >= 2) {
+					onOutput?.('[error] Asset upload failed for ' + file.path)
+					throw error
+				}
+				onOutput?.('[warn] Retrying asset upload for ' + file.path)
 				process.stderr.write('Retrying asset upload: ' + file.path + '\n')
 			}
 		}
 		uploaded++
+		if (onOutput && (uploaded === total || Date.now() - lastUpdate >= 500)) {
+			lastUpdate = Date.now()
+			const progress = { ...initial, done: uploaded }
+			onOutput(uploadedMessage(progress), progress)
+		}
 	}
 	const sealed = await call('seal', { method: 'POST' })
 	return { uploaded, digest: sealed.body.digest }
@@ -427,7 +450,9 @@ export async function uploadGeneratedAssets(
 	ticket: { ticket: string; uploadUrl: string },
 	fetchFn: typeof fetch,
 	signal?: AbortSignal,
+	onOutput?: BuilderLine,
 ) {
+	onOutput?.('Checking generated assets.')
 	const root = join(await realpath(cwd), directory)
 	const { files } = await scanAssets(root, {
 		strict: true,
@@ -442,5 +467,6 @@ export async function uploadGeneratedAssets(
 		ticket,
 		fetchFn,
 		signal,
+		onOutput,
 	)
 }

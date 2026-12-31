@@ -1011,3 +1011,55 @@ test('a grant.update resizes the run limit live and keeps runs in flight', async
 	assert.match(lines.join('\n'), /Kody changed max-concurrent from 1 to 3/)
 	assert.equal(await stop(), 'shutdown')
 })
+
+test('a context publish streams redacted output before completion and replays it on a replacement socket', async () => {
+	let release!: () => void
+	const gate = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	const execute: ContextRunExecutor = async ({ onBuildLog }) => {
+		onBuildLog?.('compiling')
+		onBuildLog?.('upload test-upload-ticket and test-read-only-token')
+		await gate
+		onBuildLog?.('finished', { done: 2, total: 2 })
+		return { isError: false, content: [] }
+	}
+	const { kody, stop } = await startDaemon(1, { execute })
+	try {
+		const runId = 'run_build'
+		kody.onConnect((socket) => {
+			if (kody.sockets.length !== 1) return
+			const frames = runFrames(runId)
+			frames[0]!.body.source = {
+				kind: 'publish-build',
+				streamOutput: true,
+				clone: { token: 'test-read-only-token?expires=123' },
+				upload: { ticket: 'test-upload-ticket' },
+			}
+			for (const frame of frames) void socket.push(frame)
+		})
+		const logs = (n: number) =>
+			kody.sockets[n]?.frames
+				.filter((f) => f.t === 'run.log')
+				.map((f) => f.body)
+		await until(() => logs(0)?.length === 1, 'output on initial socket')
+		assert.equal(resultOf(kody.sockets[0], runId), undefined)
+		const first = {
+			runId,
+			offset: 0,
+			lines: ['compiling', 'upload [redacted] and [redacted]'],
+		}
+		assert.deepEqual(logs(0), [first])
+		kody.sockets[0]!.drop()
+		await until(() => logs(1)?.length === 1, 'replayed output')
+		release()
+		await until(() => !!resultOf(kody.sockets[1], runId), 'result after output')
+		assert.deepEqual(logs(1), [
+			first,
+			{ runId, offset: 2, lines: ['finished'], upload: { done: 2, total: 2 } },
+		])
+	} finally {
+		release()
+		await stop()
+	}
+})

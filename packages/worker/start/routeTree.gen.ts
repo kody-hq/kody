@@ -322,6 +322,7 @@ import { Route as AppAtChar123orgSlugChar125JobsJobIdRouteImport } from './route
 import { Route as AppAtChar123orgSlugChar125McpServersServerIdRouteImport } from './routes/_app.@{$orgSlug}_.-.mcp-servers_.$serverId'
 import { Route as AppAtChar123orgSlugChar125McpServersNewRouteImport } from './routes/_app.@{$orgSlug}_.-.mcp-servers_.new'
 import { Route as AppAtChar123orgSlugChar125MemoriesMemoryIdRouteImport } from './routes/_app.@{$orgSlug}_.-.memories_.$memoryId'
+import { Route as AppAtChar123orgSlugChar125RepositoriesBuildsRouteImport } from './routes/_app.@{$orgSlug}_.-.repositories_.builds'
 import { Route as AppAtChar123orgSlugChar125RepositoriesNewRouteImport } from './routes/_app.@{$orgSlug}_.-.repositories_.new'
 import { Route as AppAtChar123orgSlugChar125SecretProvidersApproveRouteImport } from './routes/_app.@{$orgSlug}_.-.secret-providers_.approve'
 import { Route as AppAtChar123orgSlugChar125SecretsApproveRouteImport } from './routes/_app.@{$orgSlug}_.-.secrets_.approve'
@@ -346,6 +347,7 @@ import { Route as AppAtChar123orgSlugChar125GrantsUserUserIdRouteImport } from '
 import { Route as AppAtChar123orgSlugChar125IntegrationsAppsAppSlugRouteImport } from './routes/_app.@{$orgSlug}_.-.integrations_.apps.$appSlug'
 import { Route as AppAtChar123orgSlugChar125IntegrationsBuiltInAppSlugRouteImport } from './routes/_app.@{$orgSlug}_.-.integrations_.built-in.$appSlug'
 import { Route as AppAtChar123orgSlugChar125McpServersServerIdAuthorizeRouteImport } from './routes/_app.@{$orgSlug}_.-.mcp-servers_.$serverId_.authorize'
+import { Route as AppAtChar123orgSlugChar125RepositoriesBuildsBuildIdRouteImport } from './routes/_app.@{$orgSlug}_.-.repositories_.builds_.$buildId'
 import { Route as AppAtChar123orgSlugChar125SecretsUserSecretNameRouteImport } from './routes/_app.@{$orgSlug}_.-.secrets_.user.$secretName'
 import { Route as AppAtChar123usernameChar125KodyIdTreeRefSplatRouteImport } from './routes/_app.@{$username}_.$kodyId_.tree.$ref.$'
 import { Route as AppAccountPackagesPackageIdFilesSplatRouteImport } from './routes/_app.account_.packages.$packageId.files.$'
@@ -2058,6 +2060,12 @@ const AppAtChar123orgSlugChar125MemoriesMemoryIdRoute =
     path: '/@{$orgSlug}/-/memories/$memoryId',
     getParentRoute: () => AppRoute,
   } as any)
+const AppAtChar123orgSlugChar125RepositoriesBuildsRoute =
+  AppAtChar123orgSlugChar125RepositoriesBuildsRouteImport.update({
+    id: '/@{$orgSlug}_/-/repositories_/builds',
+    path: '/@{$orgSlug}/-/repositories/builds',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppAtChar123orgSlugChar125RepositoriesNewRoute =
   AppAtChar123orgSlugChar125RepositoriesNewRouteImport.update({
     id: '/@{$orgSlug}_/-/repositories_/new',
@@ -2204,6 +2212,12 @@ const AppAtChar123orgSlugChar125McpServersServerIdAuthorizeRoute =
   AppAtChar123orgSlugChar125McpServersServerIdAuthorizeRouteImport.update({
     id: '/@{$orgSlug}_/-/mcp-servers_/$serverId_/authorize',
     path: '/@{$orgSlug}/-/mcp-servers/$serverId/authorize',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppAtChar123orgSlugChar125RepositoriesBuildsBuildIdRoute =
+  AppAtChar123orgSlugChar125RepositoriesBuildsBuildIdRouteImport.update({
+    id: '/@{$orgSlug}_/-/repositories_/builds_/$buildId',
+    path: '/@{$orgSlug}/-/repositories/builds/$buildId',
     getParentRoute: () => AppRoute,
   } as any)
 const AppAtChar123orgSlugChar125SecretsUserSecretNameRoute =
@@ -2572,6 +2586,7 @@ export interface FileRoutesByFullPath {
   '/@{$orgSlug}/-/mcp-servers/$serverId': typeof AppAtChar123orgSlugChar125McpServersServerIdRoute
   '/@{$orgSlug}/-/mcp-servers/new': typeof AppAtChar123orgSlugChar125McpServersNewRoute
   '/@{$orgSlug}/-/memories/$memoryId': typeof AppAtChar123orgSlugChar125MemoriesMemoryIdRoute
+  '/@{$orgSlug}/-/repositories/builds': typeof AppAtChar123orgSlugChar125RepositoriesBuildsRoute
   '/@{$orgSlug}/-/repositories/new': typeof AppAtChar123orgSlugChar125RepositoriesNewRoute
   '/@{$orgSlug}/-/secret-providers/approve': typeof AppAtChar123orgSlugChar125SecretProvidersApproveRoute
   '/@{$orgSlug}/-/secrets/approve': typeof AppAtChar123orgSlugChar125SecretsApproveRoute
@@ -2596,6 +2611,7 @@ export interface FileRoutesByFullPath {
   '/@{$orgSlug}/-/integrations/apps/$appSlug': typeof AppAtChar123orgSlugChar125IntegrationsAppsAppSlugRoute
   '/@{$orgSlug}/-/integrations/built-in/$appSlug': typeof AppAtChar123orgSlugChar125IntegrationsBuiltInAppSlugRoute
   '/@{$orgSlug}/-/mcp-servers/$serverId/authorize': typeof AppAtChar123orgSlugChar125McpServersServerIdAuthorizeRoute
+  '/@{$orgSlug}/-/repositories/builds/$buildId': typeof AppAtChar123orgSlugChar125RepositoriesBuildsBuildIdRoute
   '/@{$orgSlug}/-/secrets/user/$secretName': typeof AppAtChar123orgSlugChar125SecretsUserSecretNameRoute
   '/@{$username}/$kodyId/tree/$ref/$': typeof AppAtChar123usernameChar125KodyIdTreeRefSplatRoute
   '/account/packages/$packageId/files/$': typeof AppAccountPackagesPackageIdFilesSplatRoute
@@ -2917,6 +2933,7 @@ export interface FileRoutesByTo {
   '/@{$orgSlug}/-/mcp-servers/$serverId': typeof AppAtChar123orgSlugChar125McpServersServerIdRoute
   '/@{$orgSlug}/-/mcp-servers/new': typeof AppAtChar123orgSlugChar125McpServersNewRoute
   '/@{$orgSlug}/-/memories/$memoryId': typeof AppAtChar123orgSlugChar125MemoriesMemoryIdRoute
+  '/@{$orgSlug}/-/repositories/builds': typeof AppAtChar123orgSlugChar125RepositoriesBuildsRoute
   '/@{$orgSlug}/-/repositories/new': typeof AppAtChar123orgSlugChar125RepositoriesNewRoute
   '/@{$orgSlug}/-/secret-providers/approve': typeof AppAtChar123orgSlugChar125SecretProvidersApproveRoute
   '/@{$orgSlug}/-/secrets/approve': typeof AppAtChar123orgSlugChar125SecretsApproveRoute
@@ -2941,6 +2958,7 @@ export interface FileRoutesByTo {
   '/@{$orgSlug}/-/integrations/apps/$appSlug': typeof AppAtChar123orgSlugChar125IntegrationsAppsAppSlugRoute
   '/@{$orgSlug}/-/integrations/built-in/$appSlug': typeof AppAtChar123orgSlugChar125IntegrationsBuiltInAppSlugRoute
   '/@{$orgSlug}/-/mcp-servers/$serverId/authorize': typeof AppAtChar123orgSlugChar125McpServersServerIdAuthorizeRoute
+  '/@{$orgSlug}/-/repositories/builds/$buildId': typeof AppAtChar123orgSlugChar125RepositoriesBuildsBuildIdRoute
   '/@{$orgSlug}/-/secrets/user/$secretName': typeof AppAtChar123orgSlugChar125SecretsUserSecretNameRoute
   '/@{$username}/$kodyId/tree/$ref/$': typeof AppAtChar123usernameChar125KodyIdTreeRefSplatRoute
   '/account/packages/$packageId/files/$': typeof AppAccountPackagesPackageIdFilesSplatRoute
@@ -3265,6 +3283,7 @@ export interface FileRoutesById {
   '/_app/@{$orgSlug}_/-/mcp-servers_/$serverId': typeof AppAtChar123orgSlugChar125McpServersServerIdRoute
   '/_app/@{$orgSlug}_/-/mcp-servers_/new': typeof AppAtChar123orgSlugChar125McpServersNewRoute
   '/_app/@{$orgSlug}_/-/memories_/$memoryId': typeof AppAtChar123orgSlugChar125MemoriesMemoryIdRoute
+  '/_app/@{$orgSlug}_/-/repositories_/builds': typeof AppAtChar123orgSlugChar125RepositoriesBuildsRoute
   '/_app/@{$orgSlug}_/-/repositories_/new': typeof AppAtChar123orgSlugChar125RepositoriesNewRoute
   '/_app/@{$orgSlug}_/-/secret-providers_/approve': typeof AppAtChar123orgSlugChar125SecretProvidersApproveRoute
   '/_app/@{$orgSlug}_/-/secrets_/approve': typeof AppAtChar123orgSlugChar125SecretsApproveRoute
@@ -3289,6 +3308,7 @@ export interface FileRoutesById {
   '/_app/@{$orgSlug}_/-/integrations_/apps/$appSlug': typeof AppAtChar123orgSlugChar125IntegrationsAppsAppSlugRoute
   '/_app/@{$orgSlug}_/-/integrations_/built-in/$appSlug': typeof AppAtChar123orgSlugChar125IntegrationsBuiltInAppSlugRoute
   '/_app/@{$orgSlug}_/-/mcp-servers_/$serverId_/authorize': typeof AppAtChar123orgSlugChar125McpServersServerIdAuthorizeRoute
+  '/_app/@{$orgSlug}_/-/repositories_/builds_/$buildId': typeof AppAtChar123orgSlugChar125RepositoriesBuildsBuildIdRoute
   '/_app/@{$orgSlug}_/-/secrets_/user/$secretName': typeof AppAtChar123orgSlugChar125SecretsUserSecretNameRoute
   '/_app/@{$username}_/$kodyId_/tree/$ref/$': typeof AppAtChar123usernameChar125KodyIdTreeRefSplatRoute
   '/_app/account_/packages/$packageId/files/$': typeof AppAccountPackagesPackageIdFilesSplatRoute
@@ -3613,6 +3633,7 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/mcp-servers/$serverId'
     | '/@{$orgSlug}/-/mcp-servers/new'
     | '/@{$orgSlug}/-/memories/$memoryId'
+    | '/@{$orgSlug}/-/repositories/builds'
     | '/@{$orgSlug}/-/repositories/new'
     | '/@{$orgSlug}/-/secret-providers/approve'
     | '/@{$orgSlug}/-/secrets/approve'
@@ -3637,6 +3658,7 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/integrations/apps/$appSlug'
     | '/@{$orgSlug}/-/integrations/built-in/$appSlug'
     | '/@{$orgSlug}/-/mcp-servers/$serverId/authorize'
+    | '/@{$orgSlug}/-/repositories/builds/$buildId'
     | '/@{$orgSlug}/-/secrets/user/$secretName'
     | '/@{$username}/$kodyId/tree/$ref/$'
     | '/account/packages/$packageId/files/$'
@@ -3958,6 +3980,7 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/mcp-servers/$serverId'
     | '/@{$orgSlug}/-/mcp-servers/new'
     | '/@{$orgSlug}/-/memories/$memoryId'
+    | '/@{$orgSlug}/-/repositories/builds'
     | '/@{$orgSlug}/-/repositories/new'
     | '/@{$orgSlug}/-/secret-providers/approve'
     | '/@{$orgSlug}/-/secrets/approve'
@@ -3982,6 +4005,7 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/integrations/apps/$appSlug'
     | '/@{$orgSlug}/-/integrations/built-in/$appSlug'
     | '/@{$orgSlug}/-/mcp-servers/$serverId/authorize'
+    | '/@{$orgSlug}/-/repositories/builds/$buildId'
     | '/@{$orgSlug}/-/secrets/user/$secretName'
     | '/@{$username}/$kodyId/tree/$ref/$'
     | '/account/packages/$packageId/files/$'
@@ -4305,6 +4329,7 @@ export interface FileRouteTypes {
     | '/_app/@{$orgSlug}_/-/mcp-servers_/$serverId'
     | '/_app/@{$orgSlug}_/-/mcp-servers_/new'
     | '/_app/@{$orgSlug}_/-/memories_/$memoryId'
+    | '/_app/@{$orgSlug}_/-/repositories_/builds'
     | '/_app/@{$orgSlug}_/-/repositories_/new'
     | '/_app/@{$orgSlug}_/-/secret-providers_/approve'
     | '/_app/@{$orgSlug}_/-/secrets_/approve'
@@ -4329,6 +4354,7 @@ export interface FileRouteTypes {
     | '/_app/@{$orgSlug}_/-/integrations_/apps/$appSlug'
     | '/_app/@{$orgSlug}_/-/integrations_/built-in/$appSlug'
     | '/_app/@{$orgSlug}_/-/mcp-servers_/$serverId_/authorize'
+    | '/_app/@{$orgSlug}_/-/repositories_/builds_/$buildId'
     | '/_app/@{$orgSlug}_/-/secrets_/user/$secretName'
     | '/_app/@{$username}_/$kodyId_/tree/$ref/$'
     | '/_app/account_/packages/$packageId/files/$'
@@ -6702,6 +6728,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAtChar123orgSlugChar125MemoriesMemoryIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/@{$orgSlug}_/-/repositories_/builds': {
+      id: '/_app/@{$orgSlug}_/-/repositories_/builds'
+      path: '/@{$orgSlug}/-/repositories/builds'
+      fullPath: '/@{$orgSlug}/-/repositories/builds'
+      preLoaderRoute: typeof AppAtChar123orgSlugChar125RepositoriesBuildsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/@{$orgSlug}_/-/repositories_/new': {
       id: '/_app/@{$orgSlug}_/-/repositories_/new'
       path: '/@{$orgSlug}/-/repositories/new'
@@ -6868,6 +6901,13 @@ declare module '@tanstack/react-router' {
       path: '/@{$orgSlug}/-/mcp-servers/$serverId/authorize'
       fullPath: '/@{$orgSlug}/-/mcp-servers/$serverId/authorize'
       preLoaderRoute: typeof AppAtChar123orgSlugChar125McpServersServerIdAuthorizeRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/@{$orgSlug}_/-/repositories_/builds_/$buildId': {
+      id: '/_app/@{$orgSlug}_/-/repositories_/builds_/$buildId'
+      path: '/@{$orgSlug}/-/repositories/builds/$buildId'
+      fullPath: '/@{$orgSlug}/-/repositories/builds/$buildId'
+      preLoaderRoute: typeof AppAtChar123orgSlugChar125RepositoriesBuildsBuildIdRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/@{$orgSlug}_/-/secrets_/user/$secretName': {
@@ -7085,6 +7125,7 @@ interface AppRouteChildren {
   AppAtChar123orgSlugChar125McpServersServerIdRoute: typeof AppAtChar123orgSlugChar125McpServersServerIdRoute
   AppAtChar123orgSlugChar125McpServersNewRoute: typeof AppAtChar123orgSlugChar125McpServersNewRoute
   AppAtChar123orgSlugChar125MemoriesMemoryIdRoute: typeof AppAtChar123orgSlugChar125MemoriesMemoryIdRoute
+  AppAtChar123orgSlugChar125RepositoriesBuildsRoute: typeof AppAtChar123orgSlugChar125RepositoriesBuildsRoute
   AppAtChar123orgSlugChar125RepositoriesNewRoute: typeof AppAtChar123orgSlugChar125RepositoriesNewRoute
   AppAtChar123orgSlugChar125SecretProvidersApproveRoute: typeof AppAtChar123orgSlugChar125SecretProvidersApproveRoute
   AppAtChar123orgSlugChar125SecretsApproveRoute: typeof AppAtChar123orgSlugChar125SecretsApproveRoute
@@ -7107,6 +7148,7 @@ interface AppRouteChildren {
   AppAtChar123orgSlugChar125IntegrationsAppsAppSlugRoute: typeof AppAtChar123orgSlugChar125IntegrationsAppsAppSlugRoute
   AppAtChar123orgSlugChar125IntegrationsBuiltInAppSlugRoute: typeof AppAtChar123orgSlugChar125IntegrationsBuiltInAppSlugRoute
   AppAtChar123orgSlugChar125McpServersServerIdAuthorizeRoute: typeof AppAtChar123orgSlugChar125McpServersServerIdAuthorizeRoute
+  AppAtChar123orgSlugChar125RepositoriesBuildsBuildIdRoute: typeof AppAtChar123orgSlugChar125RepositoriesBuildsBuildIdRoute
   AppAtChar123orgSlugChar125SecretsUserSecretNameRoute: typeof AppAtChar123orgSlugChar125SecretsUserSecretNameRoute
   AppAtChar123usernameChar125KodyIdTreeRefSplatRoute: typeof AppAtChar123usernameChar125KodyIdTreeRefSplatRoute
   AppAccountSecretsPackagePackageIdSecretNameRoute: typeof AppAccountSecretsPackagePackageIdSecretNameRoute
@@ -7313,6 +7355,8 @@ const AppRouteChildren: AppRouteChildren = {
     AppAtChar123orgSlugChar125McpServersNewRoute,
   AppAtChar123orgSlugChar125MemoriesMemoryIdRoute:
     AppAtChar123orgSlugChar125MemoriesMemoryIdRoute,
+  AppAtChar123orgSlugChar125RepositoriesBuildsRoute:
+    AppAtChar123orgSlugChar125RepositoriesBuildsRoute,
   AppAtChar123orgSlugChar125RepositoriesNewRoute:
     AppAtChar123orgSlugChar125RepositoriesNewRoute,
   AppAtChar123orgSlugChar125SecretProvidersApproveRoute:
@@ -7354,6 +7398,8 @@ const AppRouteChildren: AppRouteChildren = {
     AppAtChar123orgSlugChar125IntegrationsBuiltInAppSlugRoute,
   AppAtChar123orgSlugChar125McpServersServerIdAuthorizeRoute:
     AppAtChar123orgSlugChar125McpServersServerIdAuthorizeRoute,
+  AppAtChar123orgSlugChar125RepositoriesBuildsBuildIdRoute:
+    AppAtChar123orgSlugChar125RepositoriesBuildsBuildIdRoute,
   AppAtChar123orgSlugChar125SecretsUserSecretNameRoute:
     AppAtChar123orgSlugChar125SecretsUserSecretNameRoute,
   AppAtChar123usernameChar125KodyIdTreeRefSplatRoute:

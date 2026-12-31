@@ -1560,11 +1560,14 @@ test('postPublishBuilderRequest streams NDJSON targets with binary Wasm bytes an
 	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
 	const port = (server.address() as AddressInfo).port
 	try {
+		const output: Array<string> = []
 		const built = await postPublishBuilderRequest({
 			port,
 			payload: '{}',
 			getStderr: () => '',
+			onOutput: (message) => output.push(message),
 		})
+		assert.deepEqual(output, ['Built src/index.ts (module).'])
 		assert.equal(built.files.length, 1)
 		assert.equal(built.targets.length, 1)
 		assert.deepEqual(
@@ -1652,8 +1655,12 @@ test(
 				)
 				.digest('hex'),
 		}
+		const transfers: Array<{ unit?: 'asset'; done: number; total: number }> = []
 		const build = () =>
 			runContextPublishBuild({
+				onOutput(_line, progress) {
+					if (progress) transfers.push(progress)
+				},
 				source: {
 					kind: 'publish-build',
 					buildRequest,
@@ -1697,6 +1704,16 @@ test(
 		await assert.rejects(build, /context operator/)
 		process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID = 'pkg-1'
 		await build()
+		assert.deepEqual(transfers[0], { unit: 'asset', done: 0, total: 2 })
+		const chunks = transfers.findIndex((progress) => !progress.unit)
+		assert.ok(chunks > 0)
+		assert.deepEqual(transfers[chunks - 1], {
+			unit: 'asset',
+			done: 2,
+			total: 2,
+		})
+		assert.equal(transfers[chunks]!.done, 0)
+		assert.equal(transfers.at(-1)!.done, transfers.at(-1)!.total)
 		const sha = createHash('sha256').update('hello').digest('hex')
 		assert.equal(server.sealed()?.assets, undefined)
 		const sealed = server.sealed() as { files: Array<{ path: string }> }
@@ -1870,6 +1887,73 @@ test(
 				},
 			)
 		}
+	},
+)
+
+test(
+	'a real asset build streams both package script pipes and keeps asset bytes out of the log',
+	{ skip: process.platform !== 'darwin', timeout: 20_000 },
+	async (t) => {
+		const { buildContextAssets } =
+			await import('../src/execution-context/build-assets.js')
+		const previous = process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID
+		process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID = 'stream-test'
+		t.after(() => {
+			if (previous === undefined)
+				delete process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID
+			else process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID = previous
+		})
+		const identity = { name: 'stream-test', version: '1.0.0' }
+		const manifest = JSON.stringify({
+			...identity,
+			scripts: { 'kody:build-assets': 'node compile.cjs' },
+			kody: { app: { assets: 'dist' } },
+		})
+		const output: Array<string> = []
+		let uploaded = false
+		await buildContextAssets({
+			packageId: 'stream-test',
+			directory: 'dist',
+			onOutput: (line) => output.push(line),
+			upload: async (root) => {
+				assert.ok(output.includes('from stdout'))
+				assert.ok(output.includes('from stderr'))
+				assert.equal(
+					readFileSync(join(root, 'dist', 'index.html'), 'utf8'),
+					'asset-only',
+				)
+				uploaded = true
+			},
+			manifestSha256: createHash('sha256').update(manifest).digest('hex'),
+			tree: [
+				{ path: 'package.json', bytes: Buffer.from(manifest) },
+				{
+					path: 'package-lock.json',
+					bytes: Buffer.from(
+						JSON.stringify({
+							...identity,
+							lockfileVersion: 3,
+							packages: { '': identity },
+						}),
+					),
+				},
+				{
+					path: 'compile.cjs',
+					bytes: Buffer.from(
+						[
+							"const fs = require('node:fs')",
+							"process.stdout.write('from ')",
+							"console.log('stdout')",
+							"console.error('from stderr')",
+							"fs.mkdirSync('dist')",
+							"fs.writeFileSync('dist/index.html', 'asset-only')",
+						].join('\n'),
+					),
+				},
+			],
+		})
+		assert.ok(uploaded)
+		assert.doesNotMatch(output.join('\n'), /asset-only|dist\/index\.html/)
 	},
 )
 
@@ -2051,4 +2135,149 @@ test('sandbox output is bounded and cannot select a host destination', async (t)
 		code: 'EEXIST',
 	})
 	assert.equal(readFileSync(join(root, 'dist/nested/file'), 'utf8'), 'abc')
+})
+
+test('the CLI posts output while the builder is running, retries with the same cursor and drains before seal', async (t) => {
+	const { dir, remote } = repoWithKodyRemote({
+		'package.json': '{}',
+		'index.ts': 'export default 1',
+	})
+	t.after(() => {
+		rmSync(dir, { recursive: true, force: true })
+		rmSync(remote, { recursive: true, force: true })
+	})
+	const kody = fakePublishCall({ remote })
+	const server = fakeServer()
+	const writes: Array<{ lines: Array<string>; offset: number }> = []
+	let received!: () => void
+	const firstLine = new Promise<void>((resolve) => {
+		received = resolve
+	})
+	let active = false
+	let sentWhileBuilding = false
+	let sealedAt = 0
+	const result = await runPublishWithBuild({
+		build: 'local',
+		target: { kody_id: '@me/pkg' },
+		call: async (op, params) => {
+			const answer = await kody.call(op, params)
+			return op === 'packagePublishBuildCreate'
+				? { ...answer, stream_output: true }
+				: answer
+		},
+		apiUrl: 'https://kody.test',
+		cwd: dir,
+		interactive: false,
+		writeErr: () => {},
+		fetchFn: async (url, init) => {
+			if (String(url).endsWith('/log')) {
+				assert.equal(
+					String(url),
+					'https://kody.test/v1/publish-builds/pb_1/log',
+				)
+				assert.equal(
+					new Headers(init?.headers).get('authorization'),
+					'Bearer kpb_ticket',
+				)
+				writes.push(JSON.parse(String(init?.body)))
+				if (writes.length === 1) throw new Error('Lost response')
+				sentWhileBuilding ||= active
+				received()
+				return Response.json({ ok: true })
+			}
+			if (String(url).endsWith('/seal')) sealedAt = writes.length
+			return server.fetchFn(url, init)
+		},
+		loadBuilder: async () => {
+			const underlying = await fakeBuilder()
+			return {
+				...underlying,
+				buildPublishTargets: async (input) => {
+					active = true
+					await Promise.race([
+						firstLine,
+						delay(3000, undefined, { ref: false }),
+					])
+					active = false
+					return underlying.buildPublishTargets(input)
+				},
+			}
+		},
+	})
+	assert.deepEqual(result, { status: 'published' })
+	assert.ok(sentWhileBuilding)
+	assert.equal(sealedAt, 4)
+	assert.deepEqual(writes[0], writes[1])
+	assert.equal(writes[0]?.offset, 0)
+	assert.equal(writes[2]?.offset, writes[1]?.lines.length)
+	assert.match(writes[2]!.lines[0]!, /^Uploading /)
+	assert.match(writes[3]!.lines[0]!, /^Uploaded 1 of 1/)
+})
+
+test('a noisy install cannot crowd out upload progress or overflow a reconnect', async () => {
+	const { builderTranscript } =
+		await import('../src/execution-context/build-output.js')
+	const { ecpBuildLogMaxChars, ecpBuildLogMaxLines } =
+		await import('@kody-internal/shared/execution-context-protocol/frames.ts')
+	for (const line of ['a', 'b'.repeat(16000)]) {
+		const entries: Array<string> = []
+		const counts: Array<number> = []
+		const output = builderTranscript([], (offset, batch, progress) => {
+			assert.equal(entries.length, offset)
+			entries.push(...batch)
+			if (progress) counts.push(progress.done)
+		})
+		for (let i = 0; i < 3000; i++) output.line(line)
+		for (let done = 0; done <= 2000; done++)
+			output.line('assets', { unit: 'asset', done, total: 2000 })
+		for (let done = 0; done <= 400; done++)
+			output.line('chunks', { done, total: 400 })
+		output.finish()
+		assert.ok(entries.length <= ecpBuildLogMaxLines)
+		assert.ok(entries.join('').length <= ecpBuildLogMaxChars)
+		assert.equal(
+			entries.filter((text) => text.includes('limit reached')).length,
+			1,
+		)
+		assert.equal(counts.length, 42)
+		assert.equal(counts[20], 2000)
+		assert.equal(counts[21], 0)
+		assert.equal(counts.at(-1), 400)
+		const sent = entries.splice(0)
+		counts.splice(0)
+		output.replay()
+		assert.deepEqual(entries, sent)
+		assert.deepEqual(counts, [400])
+	}
+})
+
+test('a failed noisy build keeps its final diagnostics redacted and in order on replay', async () => {
+	const { builderTranscript } =
+		await import('../src/execution-context/build-output.js')
+	const { ecpBuildLogMaxChars, ecpBuildLogMaxLines } =
+		await import('@kody-internal/shared/execution-context-protocol/frames.ts')
+	const entries: Array<string> = []
+	const output = builderTranscript(['private-ticket'], (offset, batch) => {
+		assert.equal(offset, entries.length)
+		entries.push(...batch)
+	})
+	for (let i = 0; i < 3000; i++) output.line('installer ' + i)
+	for (let i = 0; i < 40; i++)
+		output.line('diagnostic ' + i + ' private-ticket')
+	output.line('[error] src/routes.ts:19:8 Invalid route')
+	output.finish(true)
+	output.finish(true)
+	assert.ok(entries.length <= ecpBuildLogMaxLines)
+	assert.ok(entries.join('').length <= ecpBuildLogMaxChars)
+	assert.doesNotMatch(
+		entries.join(' '),
+		/private-ticket|diagnostic 0 |installer 2999/,
+	)
+	assert.deepEqual(entries.slice(-2), [
+		'diagnostic 39 [redacted]',
+		'[error] src/routes.ts:19:8 Invalid route',
+	])
+	const sent = entries.splice(0)
+	output.replay()
+	assert.deepEqual(entries, sent)
 })

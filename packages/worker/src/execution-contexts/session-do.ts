@@ -13,9 +13,10 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 import { endRunAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
-import type {
-	OwnerId,
-	PersonId,
+import {
+	ownerIdFromStored,
+	type OwnerId,
+	type PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import {
@@ -41,6 +42,9 @@ import {
 	ecpContextKeyId,
 	ecpDefaultAcceptWindowMs,
 	ecpFramesPerSecond,
+	ecpBuildLogLineLimit,
+	ecpBuildLogMaxChars,
+	ecpBuildLogMaxLines,
 	ecpHopRecordingChunkSize,
 	ecpHttpClockSkewMs,
 	ecpHttpNonceWindowMs,
@@ -159,6 +163,10 @@ export type ExecutionContextSnapshot = {
 
 export type ExecutionContextLease = {
 	runId: string
+	/** Server-selected destination and replay offset for a publish builder. */
+	buildWorkflowId?: string
+	buildLogOffset?: number
+	buildLogChars?: number
 	ecid: string
 	requester: { userId: string; handle: string | null }
 	orgId: string
@@ -1074,6 +1082,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				await this.#onRunReady(ws, runId, frame.seq)
 				return
 			case 'run.log':
+				await this.#onBuildLog(runId, body)
 				return
 			case 'run.result':
 				await this.#onRunResult(ws, frame)
@@ -2453,10 +2462,93 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	>()
 	#bufferedHopRecordingBytes = 0
 
+	// WebSocket handlers can overlap while a run log RPC is in flight.
+	// Serialize only the writes for this build, leaving other runs free.
+	#buildWrites = new Map<string, Promise<boolean>>()
+
+	async #onBuildLog(runId: string, body: Record<string, unknown>) {
+		const { offset, lines } = body
+		if (
+			typeof offset !== 'number' ||
+			!Number.isSafeInteger(offset) ||
+			offset < 0 ||
+			!Array.isArray(lines) ||
+			!lines.length ||
+			offset + lines.length > ecpBuildLogMaxLines ||
+			!lines.every(
+				(line) =>
+					typeof line === 'string' && line.length <= ecpBuildLogLineLimit,
+			)
+		)
+			return
+		const run = this.#run(runId)
+		if (
+			!run ||
+			run.state !== 'committed' ||
+			run.deadline < Date.now() ||
+			!this.#runMayHaveStarted(runId)
+		)
+			return
+		const lease = JSON.parse(run.lease_json) as ExecutionContextLease
+		const cursor = lease.buildLogOffset ?? 0
+		// Only the committed lease identifies the owner and workflow. An
+		// ordinary run or a different run ID cannot supply a destination.
+		if (
+			!lease.buildWorkflowId ||
+			lease.sharedRun ||
+			offset > cursor ||
+			offset + lines.length <= cursor
+		)
+			return
+		const fresh: Array<string> = lines.slice(cursor - offset)
+		const chars = fresh.reduce(
+			(sum, line) => sum + line.length,
+			lease.buildLogChars ?? 0,
+		)
+		if (chars > ecpBuildLogMaxChars) return
+		this.ctx.storage.sql.exec(
+			`UPDATE runs SET lease_json = json_set(lease_json, '$.buildLogOffset', ?, '$.buildLogChars', ?)
+			 WHERE run_id = ? AND state = 'committed'`,
+			offset + lines.length,
+			chars,
+			runId,
+		)
+		const buildId = lease.buildWorkflowId
+		const pending = this.#buildWrites.get(runId) ?? Promise.resolve(true)
+		const write = pending
+			.then(async (available) => {
+				// Drop a queued burst on a storage timeout instead of delaying
+				// run.result for the length of every queued write.
+				if (!available) return false
+				const { reportBuilderOutput } =
+					await import('#worker/run-records/build-progress.ts')
+				return reportBuilderOutput(
+					this.env,
+					ownerIdFromStored(lease.orgId),
+					buildId,
+					fresh,
+					{ upload: body.upload },
+				)
+			})
+			.catch((error: unknown) => {
+				reportHandledError('context-build-output', error)
+				return false
+			})
+		this.#buildWrites.set(runId, write)
+		try {
+			await write
+		} finally {
+			if (this.#buildWrites.get(runId) === write)
+				this.#buildWrites.delete(runId)
+		}
+	}
+
 	async #onRunResult(ws: WebSocket, frame: EcpFramePayload) {
 		const runId = typeof frame.body.runId === 'string' ? frame.body.runId : ''
 		const receivedAt = Date.now()
 		await this.#send(ws, 'run.result.ack', { runId }, frame.seq)
+		const pending = this.#buildWrites.get(runId)
+		if (pending) await pending
 		await this.#applyRunResult(frame.body, receivedAt)
 	}
 

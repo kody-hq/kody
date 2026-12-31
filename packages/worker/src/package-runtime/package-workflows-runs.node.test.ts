@@ -1692,6 +1692,13 @@ test('a durable publish run that did not publish fails once and still stores the
 	expect(reportedRunProgress).toEqual([
 		{
 			id: created.id,
+			progress: {
+				phase: 'route',
+				message: 'Selecting a builder and preparing the commit.',
+			},
+		},
+		{
+			id: created.id,
 			progress: { phase: 'publish', message: 'Running publish checks.' },
 		},
 	])
