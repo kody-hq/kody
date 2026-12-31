@@ -381,6 +381,19 @@ temporarily maps that ticket's ID to its dispatching workflow. A context sends
 signed `run.log` frames to its committed lease. Neither client chooses the
 workflow that receives the lines. A log delivery failure cannot fail a publish.
 
+RunLog commits each context's line offset in `build_context_cursors` in the same
+transaction as the output. Replaying an overlapping batch after a lost reply
+only adds the missing lines. The session saves the run result before
+acknowledging it, even when a log write is still in flight.
+
+Each executor keeps a bounded copy of its own live output. If it registers a
+secret that it already printed, it sends RunLog the affected line IDs before
+saving the secret. RunLog replaces the matching lines and checks incoming
+batches against `build_output_masks` in case a write is still in flight. The
+mask count is the log revision. A changed revision tells open and reconnecting
+readers to replace their copy without renumbering links. The IDs stay private
+and expire with the workflow.
+
 The
 [build permission tests](../../../packages/worker/src/app/builds.workers.test.ts)
 cover workspace membership, package reads, publish and cancellation permissions

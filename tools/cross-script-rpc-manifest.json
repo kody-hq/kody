@@ -1128,7 +1128,7 @@
 		},
 		"packages/worker/src/runtime-worker.ts:RunLog": {
 			"appendBuildOutput": [
-				"(input: { id: string; entries: Array<BuildOutput>; offset?: number; upload?: BuildUploadProgress; }): Promise<void> /* resolves: packages/worker/src/run-records/build-output.ts:BuildOutput, packages/shared/src/execution-context-protocol/frames.ts:BuildUploadProgress */"
+				"(input: BuildOutputBatch): Promise<boolean> /* resolves: packages/worker/src/run-records/build-output.ts:BuildOutputBatch */"
 			],
 			"bulkUpdateRunErrorTriage": [
 				"(input: BulkUpdateRunErrorTriageInput): Promise<BulkUpdateRunErrorTriageResult> /* resolves: packages/worker/src/run-records/run-log-do.ts:BulkUpdateRunErrorTriageResult, packages/worker/src/run-records/run-log-do.ts:BulkUpdateRunErrorTriageInput */"
@@ -1252,7 +1252,7 @@
 				"(input: { sinceDay: string; sinceMonthDay: string; }): Promise<PlatformOrgExecutionCountsSlice> /* resolves: packages/worker/src/run-records/execution-counts.ts:PlatformOrgExecutionCountsSlice */"
 			],
 			"readBuildSnapshot": [
-				"(input: { owner: string; id: string; after?: number; wait?: boolean; includeAttempts?: boolean; }): Promise<{ events: (BuildEvent & Omit<StoredBuildEvent, \"output_json\" | \"output_lines\">)[]; more: boolean; related: { id: string; label: string; } | undefined; awaitingPublish: boolean; previous: { id: string; commit: string | null; created: string; ended: string; } | null; attempts: { id: string; started: string; duration: number | null; status: string; user: string | null; error: string | null; logs: Array<{ level: string; message: string; }>; }[]; sourceId: string | null; updatedAt: string; run: { id: string; packageId: string | null; repo: string | null; commit: string | null; kind: \"Check\" | \"Push\" | \"Local\" | \"Context\" | \"Publish\"; created: string; ended: string | null; progress: WorkflowProjectionProgress | null; active: boolean; state: NonNullable<\"failed\" | \"active\" | \"passed\" | \"approval\" | \"cancelled\" | \"skipped\" | \"finished\" | undefined>; status: string; error: string | null; retry: string | null; }; } | null>"
+				"(input: { owner: string; id: string; after?: number; wait?: boolean; includeAttempts?: boolean; outputRevision?: number; }): Promise<{ outputRevision: number; events: (BuildEvent & Omit<StoredBuildEvent, \"output_json\" | \"output_lines\">)[]; more: boolean; related: { id: string; label: string; } | undefined; awaitingPublish: boolean; previous: { id: string; commit: string | null; created: string; ended: string; } | null; attempts: { id: string; started: string; duration: number | null; status: string; user: string | null; error: string | null; logs: Array<{ level: string; message: string; }>; }[]; sourceId: string | null; updatedAt: string; run: { id: string; packageId: string | null; repo: string | null; commit: string | null; kind: \"Check\" | \"Push\" | \"Local\" | \"Context\" | \"Publish\"; created: string; ended: string | null; progress: WorkflowProjectionProgress | null; active: boolean; state: NonNullable<\"failed\" | \"active\" | \"passed\" | \"approval\" | \"cancelled\" | \"skipped\" | \"finished\" | undefined>; status: string; error: string | null; retry: string | null; }; } | null>"
 			],
 			"recordExternalWrite": [
 				"(input: { runId: string; write: RunExternalWrite; }): Promise<{ recorded: number; }> /* resolves: packages/worker/src/run-records/external-writes.ts:RunExternalWrite */"
@@ -1262,6 +1262,9 @@
 			],
 			"recordSkillRead": [
 				"(event: SkillReadEvent): Promise<void> /* resolves: packages/worker/universal/skill-metrics.ts:SkillReadEvent */"
+			],
+			"redactBuildOutput": [
+				"(input: { id: string; keys: Array<string>; }): Promise<void>"
 			],
 			"releaseMcpTaskWorkflowSlot": ["(input: { id: string; }): Promise<void>"],
 			"releasePackageEventSlot": ["(input: { id: string; }): Promise<void>"],
@@ -3840,11 +3843,17 @@
 		"packages/worker/src/run-records/build-output.ts:BuildOutput": [
 			"export type BuildOutput = {\n    source: 'executor' | 'builder' | 'artifact' | 'check';\n    level: RunLogLevel;\n    message: string;\n    attemptId?: string;\n    check?: {\n        kind: string;\n        ok: boolean;\n    };\n    batch?: CheckBatch;\n}; /* resolves: packages/worker/src/run-records/types.ts:RunLogLevel, packages/worker/src/run-records/build-output.ts:CheckBatch */"
 		],
+		"packages/worker/src/run-records/build-output.ts:BuildOutputBatch": [
+			"export type BuildOutputBatch = {\n    id: string;\n    entries: Array<StoredBuildOutput>;\n    offset?: number;\n    contextRunId?: string;\n    upload?: BuildUploadProgress;\n}; /* resolves: packages/worker/src/run-records/build-output.ts:StoredBuildOutput, packages/shared/src/execution-context-protocol/frames.ts:BuildUploadProgress */"
+		],
 		"packages/worker/src/run-records/build-output.ts:CheckBatch": [
 			"export type CheckBatch = {\n    kind: 'typecheck' | 'bundle';\n    index: number;\n    total: number;\n};"
 		],
 		"packages/worker/src/run-records/build-output.ts:StoredBuildEvent": [
 			"export type StoredBuildEvent = Pick<BuildEvent, 'seq' | 'at' | 'phase' | 'message'> & {\n    output_json: string | null;\n    output_lines: number | null;\n}; /* resolves: packages/worker/src/run-records/build-output.ts:BuildEvent */"
+		],
+		"packages/worker/src/run-records/build-output.ts:StoredBuildOutput": [
+			"export type StoredBuildOutput = BuildOutput & {\n    consoleKey?: string;\n}; /* resolves: packages/worker/src/run-records/build-output.ts:BuildOutput */"
 		],
 		"packages/worker/src/run-records/build-progress.ts:BuildCheckContext": [
 			"export type BuildCheckContext = {\n    id: string;\n    checkRepo?: string;\n    rerunOf?: string;\n    gitRef?: string;\n};"

@@ -80,8 +80,10 @@ import {
 } from '#worker/secrets/secret-authority.ts'
 import {
 	createExecutionSecretRedactor,
+	trackSecretValueForms,
 	type ExecutionSecretRedactor,
 } from '#worker/secrets/execution-secret-redactor.ts'
+import type { ConsoleObserver } from '#worker/run-records/build-output.ts'
 import type { BuiltCapabilityRegistry } from '#mcp/capabilities/build-capability-registry.ts'
 import {
 	assertCallerCanAccessCapability,
@@ -514,6 +516,7 @@ export async function buildKodyToolContext(
 	callerContext: McpCallerContext,
 	options?: {
 		trackSecretInputValue?: (value: string) => void
+		redactEarlierLogs?: () => Promise<void>
 		additionalTools?: AdditionalKodyTools
 		packageStorageTools?: PackageStorageToolOptions
 		packageSecretTools?: PackageSecretToolOptions
@@ -632,6 +635,11 @@ export async function buildKodyToolContext(
 						toolArgs,
 						options?.trackSecretInputValue,
 					)
+					if (
+						capabilityName === 'secretSet' ||
+						capabilityName === 'secretSetMany'
+					)
+						await options?.redactEarlierLogs?.()
 					return await timeCloudDispatch(() =>
 						capability.handler(toolArgs, {
 							env,
@@ -979,6 +987,7 @@ async function buildKodyProvider(
 	callerContext: McpCallerContext,
 	options?: {
 		trackSecretInputValue?: (value: string) => void
+		redactEarlierLogs?: () => Promise<void>
 		additionalTools?: AdditionalKodyTools
 		packageStorageTools?: PackageStorageToolOptions
 		packageSecretTools?: PackageSecretToolOptions
@@ -1121,7 +1130,7 @@ export async function runModuleWithRegistry(
 		 */
 		reportProgress?: McpReportProgress
 		buildWorkflowId?: string
-		onConsole?: (lines: Array<string>) => Promise<void>
+		onConsole?: ConsoleObserver
 		credentialCallMap?: RunCredentialCallMap | null
 		taskModule?: ExecuteTaskModuleMode
 	},
@@ -1596,7 +1605,7 @@ export async function runBundledModuleWithRegistry(
 		waitUntil?: (promise: Promise<unknown>) => void
 		reportProgress?: McpReportProgress
 		buildWorkflowId?: string
-		onConsole?: (lines: Array<string>) => Promise<void>
+		onConsole?: ConsoleObserver
 		/**
 		 * Host-side thin/glue class for ad-hoc execute. Set by
 		 * `runModuleWithRegistry` from the caller-authored source string.
@@ -2206,6 +2215,7 @@ export async function runBundledModuleWithRegistry(
 			storageId: normalizedStorageContext?.storageId ?? null,
 		}
 		const onConsole = options?.onConsole
+		const redactEarlierLogs = onConsole?.redact
 		const executor = createExecuteExecutor({
 			env,
 			...(onConsole
@@ -2355,9 +2365,11 @@ export async function runBundledModuleWithRegistry(
 			? options.packageContext?.packageId
 			: undefined
 		const provider = await buildKodyProvider(env, callerContext, {
-			trackSecretInputValue: (value) => {
-				secretRedactor.track(value)
-			},
+			trackSecretInputValue: (value) =>
+				trackSecretValueForms(secretRedactor.track, value),
+			redactEarlierLogs:
+				redactEarlierLogs &&
+				(() => redactEarlierLogs(secretRedactor.redactLogMessage)),
 			additionalTools: realtimePackageId
 				? {
 						...options?.additionalTools,

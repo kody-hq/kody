@@ -236,6 +236,31 @@ test('overlapping phases use their own finish times and log lines keep stable nu
 	})
 })
 
+test('cancelling parallel checks leaves only the completed ones marked as passed', () => {
+	const stages = pipeline(
+		{
+			...detail,
+			run: { ...detail.run, status: 'terminated', state: 'cancelled' },
+			result: null,
+			events: [
+				'checks_imports_started',
+				'checks_typecheck_started',
+				'checks_bundle_started',
+				'checks_imports_passed',
+			].map((phase, i) => ({
+				phase,
+				at: timestamp(i + 1),
+				seq: i + 1,
+				message: phase,
+			})),
+		},
+		0,
+	)
+	expect(
+		stages.filter((stage) => stage.task).map((stage) => stage.state),
+	).toEqual(['passed', 'cancelled', 'cancelled'])
+})
+
 test('line links preserve the exact repository filter and search text through the history round trip', () => {
 	const filters = {
 		q: '001e3%&',

@@ -927,6 +927,57 @@ export function createExecuteExecutor(input: {
 	})
 }
 
+// The sandbox can return while its last console RPC is still in flight. Stop
+// taking RPCs when evaluate settles and fill any unsent tail from the result.
+// Even a hung observer cannot spend the sandbox's execution budget.
+function liveConsoleObserver(report: (lines: Array<string>) => Promise<void>) {
+	let received = 0
+	let closed = false
+	let pending: Promise<void> | undefined
+	return {
+		async write(lines: unknown) {
+			if (
+				closed ||
+				received >= 4096 ||
+				!Array.isArray(lines) ||
+				lines.length > 32 ||
+				lines.length > 4096 - received ||
+				!lines.every((line) => typeof line === 'string' && line.length <= 65536)
+			)
+				return
+			received += lines.length
+			pending = report(lines)
+			await pending
+		},
+		async finish(logs: Array<string> | undefined, remainingMs: number) {
+			closed = true
+			if (remainingMs <= 0) return
+			let draining = true
+			const flush = async () => {
+				if (pending) await pending
+				if (!logs) return
+				const end = Math.min(logs.length, 4096)
+				while (draining && received < end) {
+					const batch: Array<string> = []
+					let size = 0
+					while (received < end && batch.length < 32 && size < 65536) {
+						const line = logs[received++]!
+						size += line.length
+						batch.push(
+							line.length > 65536
+								? '[warn] Oversized console entry omitted from live output.'
+								: line,
+						)
+					}
+					await report(batch)
+				}
+			}
+			await settleWithin(flush(), Math.min(250, remainingMs))
+			draining = false
+		},
+	}
+}
+
 function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 	const modules = removeReservedExecutorModule(input.modules)
 	return {
@@ -1051,6 +1102,7 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 			)
 			const executionState = { active: true }
 			const startedAtMs = Date.now()
+			const observer = input.onConsole && liveConsoleObserver(input.onConsole)
 			let outcome: 'success' | 'error' = 'success'
 			try {
 				const loadEntrypoint = () => {
@@ -1121,27 +1173,13 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 									sideEffects,
 									grantedSecretAuthorityPackageIds,
 								)
-								const onConsole = input.onConsole
-								if (onConsole) {
+								if (observer) {
 									// A dotted name cannot collide with a provider. This observer
 									// has no package tools and never counts as an external write.
-									let remaining = 4096
 									dispatchers['kody.console'] = new ToolDispatcher({
 										async write(lines: unknown) {
-											if (
-												!executionState.active ||
-												signal.aborted ||
-												remaining <= 0 ||
-												!Array.isArray(lines) ||
-												lines.length > 32 ||
-												!lines.every(
-													(line) =>
-														typeof line === 'string' && line.length <= 65536,
-												)
-											)
-												return
-											remaining -= lines.length
-											await onConsole(lines)
+											if (executionState.active && !signal.aborted)
+												await observer.write(lines)
 										},
 									})
 								}
@@ -1251,6 +1289,13 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 						)
 					}
 					throw error
+				}
+				executionState.active = false
+				if (observer) {
+					await observer.finish(
+						response.logs,
+						input.timeout - (Date.now() - startedAtMs),
+					)
 				}
 				noteSandboxFetchRecordFailures(
 					response.fetchRecordFailures,
@@ -1536,7 +1581,7 @@ const streamConsoleSource = [
 	'      if (__kodyConsoleContext.pending || !sendingOutput) return;',
 	'      __kodyConsoleContext.pending = Promise.resolve().then(async () => {',
 	'        try {',
-	'          while (nextOutput < __logs.length && nextOutput < 4096) {',
+	'          while (__kodyConsoleContext.active && nextOutput < __logs.length && nextOutput < 4096) {',
 	'            const batch = [];',
 	'            let size = 0;',
 	'            while (nextOutput < __logs.length && nextOutput < 4096 && batch.length < 32 && size < 65536) {',
@@ -1715,9 +1760,6 @@ function createExecutorModule(input: {
 		'    } finally {',
 		'      clearTimeout(__timeoutId);',
 		'      __kodyConsoleContext.active = false;',
-		...(input.streamConsole
-			? ['      await __kodyConsoleContext.pending;']
-			: []),
 		'    }',
 		'    }));',
 		'  }',

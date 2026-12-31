@@ -49,6 +49,12 @@ export function mergeBuildUpdate(
 ): BuildDetail | undefined {
 	// On a permission change the server replays from zero. Never carry
 	// privileged lines over to a reader who has lost job:read.
+	if (
+		previous?.canViewWorkflow &&
+		data.canViewWorkflow &&
+		(previous.outputRevision ?? 0) > (data.outputRevision ?? 0)
+	)
+		return previous
 	if (after == null) return data
 	if (
 		!previous ||
@@ -120,6 +126,7 @@ export function useBuildStream(
 									id: target.id,
 									after: current!.events.at(-1)?.seq ?? 0,
 									withOutput: current!.canViewWorkflow,
+									outputRevision: current!.outputRevision,
 								}
 							: {
 									type: 'history',

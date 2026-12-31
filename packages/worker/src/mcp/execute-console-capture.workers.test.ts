@@ -282,6 +282,73 @@ test(
 )
 
 test(
+	'an unresponsive console observer cannot turn a successful evaluation into a timeout',
+	{ timeout: 60_000 },
+	async () => {
+		silenceIncidentalRuntimeWarnings()
+		const userId = ownerIdFromStored('user-console-stall')
+		const bundle = await bundleLines(env, userId, [
+			'export default function main() {',
+			"  console.log('finished')",
+			'  return 42',
+			'}',
+		])
+		const received: Array<string> = []
+		let release!: () => void
+		const stalled = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		try {
+			const result = await runBundledModuleWithRegistry(
+				env,
+				createCaller(userId),
+				bundle,
+				undefined,
+				{
+					skipCapabilityRegistry: true,
+					executorTimeoutMs: 3000,
+					onConsole: async (lines) => {
+						received.push(...lines)
+						await stalled
+					},
+				},
+			)
+			expect(result.error).toBeUndefined()
+			expect(result.result).toBe(42)
+			expect(result.logs).toEqual(['finished'])
+			expect(received).toEqual(result.logs)
+		} finally {
+			release()
+		}
+	},
+)
+
+test(
+	'the host delivers the trailing burst once when the sandbox returns during a console RPC',
+	{ timeout: 60_000 },
+	async () => {
+		silenceIncidentalRuntimeWarnings()
+		const userId = ownerIdFromStored('user-console-tail')
+		const bundle = await bundleLines(env, userId, [
+			'export default function main() {',
+			"  for (let i = 0; i < 85; i++) console.log('line ' + i)",
+			'  return 42',
+			'}',
+		])
+		const received: Array<string> = []
+		const sizes: Array<number> = []
+		const result = await runBundle(env, userId, bundle, {}, async (lines) => {
+			sizes.push(lines.length)
+			received.push(...lines)
+			await new Promise((resolve) => setTimeout(resolve, 5))
+		})
+		expect(result.result).toBe(42)
+		expect(Math.max(...sizes)).toBeLessThanOrEqual(32)
+		expect(received).toEqual(Array.from({ length: 85 }, (_, i) => 'line ' + i))
+	},
+)
+
+test(
 	'a build reader gets live console lines before the sandbox can finish, then resumes without a duplicate',
 	{ timeout: 60_000 },
 	async () => {

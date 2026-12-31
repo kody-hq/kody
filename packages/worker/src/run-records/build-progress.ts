@@ -11,8 +11,11 @@ import {
 } from './service.ts'
 import {
 	buildOutputBatchSize,
+	buildOutputBudget,
 	type BuildOutput,
 	type CheckBatch,
+	type ConsoleObserver,
+	type StoredBuildOutput,
 } from './build-output.ts'
 import type { BuildUploadChange } from './build-uploads.ts'
 import type { ArtifactChunkObserver } from '#worker/repo/isolated-artifact-rebuild.ts'
@@ -67,9 +70,10 @@ async function reportBuildOutput(
 	env: Env,
 	userId: OwnerId,
 	id: string,
-	entries: Array<BuildOutput>,
+	entries: Array<StoredBuildOutput>,
 	offset?: number,
 	upload?: BuildUploadProgress,
+	contextRunId?: string,
 ): Promise<boolean> {
 	if (!entries.length) return true
 	if (!env.RUN_LOG) return false
@@ -77,21 +81,23 @@ async function reportBuildOutput(
 		const rpc = runLogRpc({ env, userId })
 		// A reconnect can replay the whole transcript. Give the entire
 		// delivery one deadline instead of stalling once per batch.
-		await withDeadline(
+		return await withDeadline(
 			{ label: 'run_log.append_build_output', timeoutMs: 2000 },
 			async (signal) => {
 				for (let i = 0; i < entries.length; i += buildOutputBatchSize) {
 					signal.throwIfAborted()
-					await rpc.appendBuildOutput({
+					const recorded = await rpc.appendBuildOutput({
 						id,
 						entries: entries.slice(i, i + buildOutputBatchSize),
 						...(upload && entries.length === 1 ? { upload } : {}),
 						...(offset == null ? {} : { offset: offset + i }),
+						...(contextRunId ? { contextRunId } : {}),
 					})
+					if (recorded === false) return false
 				}
+				return true
 			},
 		)
-		return true
 	} catch (error) {
 		reportHandledError('build-output', error)
 		return false
@@ -124,20 +130,24 @@ export function reportBuilderOutput(
 	userId: OwnerId,
 	id: string,
 	lines: Array<string>,
-	options: { offset?: number; upload?: unknown; attemptId?: string } = {},
+	options: {
+		offset?: number
+		upload?: unknown
+		contextRunId?: string
+	} = {},
 ) {
-	const { offset, upload, attemptId } = options
+	const { offset, upload } = options
 	return reportBuildOutput(
 		env,
 		userId,
 		id,
 		lines.map((line) => ({
 			...splitLeveledLogMessage(line),
-			source: attemptId ? 'executor' : 'builder',
-			...(attemptId ? { attemptId } : {}),
+			source: 'builder',
 		})),
 		offset,
 		uploadProgress(upload),
+		options.contextRunId,
 	)
 }
 
@@ -146,16 +156,74 @@ export function buildConsoleReporter(
 	userId: OwnerId,
 	id: string,
 	attemptId?: string,
-) {
+	sanitize?: (line: string) => string,
+): ConsoleObserver {
 	// The sandbox already retains its normal console buffer. Stop forwarding
 	// this attempt if the observer stalls so a burst cannot stall the build.
 	let available = true
-	return async (lines: Array<string>) => {
-		if (available)
-			available = await reportBuilderOutput(env, userId, id, lines, {
-				attemptId,
-			})
+	const sent = new Map<string, string>()
+	let remaining = buildOutputBudget
+	let remainingLines = 4096
+	const report: ConsoleObserver = async (lines) => {
+		if (!available) return
+		const entries: Array<StoredBuildOutput> = []
+		for (const raw of lines) {
+			const line = sanitize ? sanitize(raw) : raw
+			const { level, message } = splitLeveledLogMessage(line)
+			const parts = message.split('\n', remainingLines + 1)
+			if (line.length > remaining || parts.length > remainingLines) {
+				entries.push({
+					source: 'executor',
+					level: 'warn',
+					message:
+						'Live output limit reached. Kody stopped recording new lines.',
+				})
+				available = false
+				break
+			}
+			remaining -= line.length
+			remainingLines -= parts.length
+			const key = crypto.randomUUID()
+			sent.set(key, line)
+			for (const [index, part] of parts.entries()) {
+				entries.push({
+					level,
+					message: part,
+					source: attemptId ? 'executor' : 'builder',
+					...(attemptId ? { attemptId } : {}),
+					consoleKey: key + ':' + index,
+				})
+			}
+		}
+		if (!(await reportBuildOutput(env, userId, id, entries))) available = false
 	}
+	report.redact = async (redact) => {
+		const keys: Array<string> = []
+		const replacements = new Map<string, string>()
+		for (const [key, line] of sent) {
+			const clean = redact(line)
+			if (clean === line) continue
+			// Match against the original message so a multiline secret also
+			// matches. Only revoke its individual rows when boundaries survive.
+			const before = line.split('\n')
+			const after = clean.split('\n')
+			for (const [index, part] of before.entries()) {
+				if (before.length !== after.length || part !== after[index])
+					keys.push(key + ':' + index)
+			}
+			replacements.set(key, clean)
+		}
+		if (!keys.length) return
+		// This is part of registering the secret, not optional telemetry.
+		// A new secret must not be saved while its earlier output is readable.
+		const rpc = runLogRpc({ env, userId })
+		await withDeadline(
+			{ label: 'run_log.redact_build_output', timeoutMs: 2000 },
+			() => rpc.redactBuildOutput({ id, keys }),
+		)
+		for (const [key, line] of replacements) sent.set(key, line)
+	}
+	return report
 }
 
 export type CheckTask = 'typecheck' | 'bundle' | 'imports'
@@ -233,11 +301,12 @@ export function buildCheckReporter(
 		) {
 			// Checks also return their ordered summary on early exit. Keep only
 			// newly finished checks or a more complete final diagnostic.
+			const pending = new Map<string, string>()
 			const entries: Array<BuildOutput> = []
 			for (const { kind, message, ok } of results) {
 				const key = String(ok) + message
-				if (reported.get(kind) === key) continue
-				reported.set(kind, key)
+				if ((pending.get(kind) ?? reported.get(kind)) === key) continue
+				pending.set(kind, key)
 				entries.push({
 					source: 'check',
 					check: { kind, ok },
@@ -245,7 +314,9 @@ export function buildCheckReporter(
 					message,
 				})
 			}
-			await reportBuildOutput(env, userId, id, entries)
+			if (await reportBuildOutput(env, userId, id, entries)) {
+				for (const [kind, key] of pending) reported.set(kind, key)
+			}
 		},
 		artifacts(done: number, total: number) {
 			return report(

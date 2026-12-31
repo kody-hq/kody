@@ -13,6 +13,11 @@ import { buildFeedResponse, type BuildUpdate } from './build-feed.ts'
 import { createPublishBuild } from '#worker/publish-offload/store.ts'
 import { handlePublishBuildRoute } from '#worker/publish-offload/http.ts'
 import { buildScope } from './builds.ts'
+import { buildConsoleReporter } from '#worker/run-records/build-progress.ts'
+import {
+	createExecutionSecretRedactor,
+	trackSecretValueForms,
+} from '#worker/secrets/execution-secret-redactor.ts'
 
 test('a finished upload can have failed checks, and only its workspace can read the diagnostics', async () => {
 	const request = sessionRequestContext(crypto.randomUUID())
@@ -472,6 +477,86 @@ test('history wakes on a new run, then detail streams private output through can
 	})
 	expect(await detail.next()).toBeNull()
 	expect((await scope.read(id)).events).toHaveLength(2)
+})
+
+test('revoking earlier console output refreshes open and reconnecting readers without renumbering other attempts', async () => {
+	const request = sessionRequestContext(crypto.randomUUID())
+	const userId = request.org.id
+	const rpc = runLogRpc({ env, userId })
+	const scope = await buildScope(env, request)
+	const id = 'dynwf-live-redaction'
+	await rpc.upsertWorkflowProjection({
+		id,
+		sourceType: 'inline',
+		bindingName: 'DYNAMIC_CALLABLE_WORKFLOWS',
+		workflowName: 'packagePublishExternalPush',
+		idempotencyKey: id,
+		runAt: new Date().toISOString(),
+		isPackageBuild: true,
+		status: 'running',
+	})
+	const secret = 'late credential:/?=123'
+	const report = buildConsoleReporter(env, userId, id)
+	const other = buildConsoleReporter(env, userId, id, 'independent')
+	await other(['earlier attempt'])
+	await report([
+		secret,
+		'safe',
+		encodeURIComponent(secret),
+		btoa(secret) + '\nnext',
+	])
+	const original = await scope.read(id)
+	const seq = original.events.at(-1)!.seq
+	const subscription = {
+		type: 'detail',
+		id,
+		after: seq,
+		withOutput: true,
+	} as const
+	const feed = readFeed(scope, subscription)
+	const changed = feed.next()
+	const redactor = createExecutionSecretRedactor()
+	trackSecretValueForms(redactor.track, secret)
+	await report.redact!(redactor.redactLogMessage)
+	const revision = await changed
+	expect(revision?.type === 'detail' && revision.after).toBeUndefined()
+	const snapshot = await scope.read(id)
+	expect(snapshot.outputRevision).toBe(3)
+	expect(snapshot.events.map((e) => [e.seq, e.outputLines])).toEqual(
+		original.events.map((e) => [e.seq, e.outputLines]),
+	)
+	expect(
+		snapshot.events.flatMap((e) => e.output?.map((line) => line.message) ?? []),
+	).toEqual([
+		'earlier attempt',
+		'[REDACTED SECRET]',
+		'safe',
+		'[REDACTED SECRET]',
+		'[REDACTED SECRET]',
+		'next',
+	])
+	expect(JSON.stringify(snapshot)).not.toContain('consoleKey')
+	const reconnect = readFeed(scope, subscription)
+	for (const update of [revision, await reconnect.next()]) {
+		if (update?.type !== 'detail')
+			throw new Error('Expected a replacement frame.')
+		expect(update.after).toBeUndefined()
+		expect(update.data.events).toEqual(snapshot.events)
+	}
+	await reconnect.cancel()
+	await feed.cancel()
+	// When revocation wins the race with an RPC in flight, its text must
+	// never enter the journal.
+	await rpc.redactBuildOutput({ id, keys: ['late'] })
+	await rpc.appendBuildOutput({
+		id,
+		entries: [
+			{ level: 'log', source: 'executor', consoleKey: 'late', message: secret },
+		],
+	})
+	expect((await scope.read(id)).events.at(-1)?.output?.[0]?.message).toBe(
+		'[REDACTED SECRET]',
+	)
 })
 
 test('a local builder sends only to its own ticket, replays once and links to the verified publish', async () => {

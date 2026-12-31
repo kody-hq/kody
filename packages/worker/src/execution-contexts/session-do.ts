@@ -2464,7 +2464,14 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 
 	// WebSocket handlers can overlap while a run log RPC is in flight.
 	// Serialize only the writes for this build, leaving other runs free.
-	#buildWrites = new Map<string, Promise<boolean>>()
+	#buildWrites = new Map<
+		string,
+		{
+			next: number
+			chars: number
+			write: Promise<boolean>
+		}
+	>()
 
 	async #onBuildLog(runId: string, body: Record<string, unknown>) {
 		const { offset, lines } = body
@@ -2490,7 +2497,10 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		)
 			return
 		const lease = JSON.parse(run.lease_json) as ExecutionContextLease
-		const cursor = lease.buildLogOffset ?? 0
+		const pending = this.#buildWrites.get(runId)
+		// Reserve positions only in memory while writes are queued. A failed
+		// queue or a session restart must replay from the last confirmed write.
+		const cursor = pending?.next ?? lease.buildLogOffset ?? 0
 		// Only the committed lease identifies the owner and workflow. An
 		// ordinary run or a different run ID cannot supply a destination.
 		if (
@@ -2503,42 +2513,45 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const fresh: Array<string> = lines.slice(cursor - offset)
 		const chars = fresh.reduce(
 			(sum, line) => sum + line.length,
-			lease.buildLogChars ?? 0,
+			pending?.chars ?? lease.buildLogChars ?? 0,
 		)
 		if (chars > ecpBuildLogMaxChars) return
-		this.ctx.storage.sql.exec(
-			`UPDATE runs SET lease_json = json_set(lease_json, '$.buildLogOffset', ?, '$.buildLogChars', ?)
-			 WHERE run_id = ? AND state = 'committed'`,
-			offset + lines.length,
-			chars,
-			runId,
-		)
+		const next = offset + lines.length
 		const buildId = lease.buildWorkflowId
-		const pending = this.#buildWrites.get(runId) ?? Promise.resolve(true)
-		const write = pending
+		const write = (pending?.write ?? Promise.resolve(true))
 			.then(async (available) => {
-				// Drop a queued burst on a storage timeout instead of delaying
-				// run.result for the length of every queued write.
 				if (!available) return false
 				const { reportBuilderOutput } =
 					await import('#worker/run-records/build-progress.ts')
-				return reportBuilderOutput(
-					this.env,
-					ownerIdFromStored(lease.orgId),
-					buildId,
-					fresh,
-					{ upload: body.upload },
+				const deliver = () =>
+					reportBuilderOutput(
+						this.env,
+						ownerIdFromStored(lease.orgId),
+						buildId,
+						fresh,
+						{ offset: cursor, contextRunId: runId, upload: body.upload },
+					)
+				// A lost response can hide a committed append. RunLog deduplicates
+				// by lease and offset, including partial multi-batch replays.
+				if (!(await deliver()) && !(await deliver())) return false
+				this.ctx.storage.sql.exec(
+					`UPDATE runs SET lease_json = json_set(lease_json, '$.buildLogOffset', ?, '$.buildLogChars', ?)
+					 WHERE run_id = ? AND state = 'committed'`,
+					next,
+					chars,
+					runId,
 				)
+				return true
 			})
 			.catch((error: unknown) => {
 				reportHandledError('context-build-output', error)
 				return false
 			})
-		this.#buildWrites.set(runId, write)
+		this.#buildWrites.set(runId, { next, chars, write })
 		try {
 			await write
 		} finally {
-			if (this.#buildWrites.get(runId) === write)
+			if (this.#buildWrites.get(runId)?.write === write)
 				this.#buildWrites.delete(runId)
 		}
 	}
@@ -2546,10 +2559,10 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	async #onRunResult(ws: WebSocket, frame: EcpFramePayload) {
 		const runId = typeof frame.body.runId === 'string' ? frame.body.runId : ''
 		const receivedAt = Date.now()
-		await this.#send(ws, 'run.result.ack', { runId }, frame.seq)
-		const pending = this.#buildWrites.get(runId)
-		if (pending) await pending
+		// Persist the outcome before the alarm can win or the daemon can
+		// discard its copy. A slow log store must never cancel a completed run.
 		await this.#applyRunResult(frame.body, receivedAt)
+		await this.#send(ws, 'run.result.ack', { runId }, frame.seq)
 	}
 
 	#discardHopRecording(runId: string) {
@@ -3254,6 +3267,20 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		| { state: 'lost'; mayHaveStarted: boolean }
 		| { state: 'unknown' }
 	> {
+		const until = Date.now() + input.waitMs
+		// The caller seals the upload on return. Let already accepted batches
+		// finish within its wait budget, only after saving the terminal state.
+		const flushBuildOutput = async () => {
+			const pending = this.#buildWrites.get(input.runId)
+			const timeoutMs = Math.min(2000, until - Date.now())
+			if (!pending || timeoutMs <= 0) return
+			await withDeadline(
+				{ label: 'context.build_output', timeoutMs },
+				() => pending.write,
+			).catch((error: unknown) =>
+				reportHandledError('context-build-output', error),
+			)
+		}
 		const read = () => {
 			const run = this.#run(input.runId)
 			if (!run) return { state: 'unknown' as const }
@@ -3286,7 +3313,10 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			}
 		}
 		const first = read()
-		if (first) return first
+		if (first) {
+			await flushBuildOutput()
+			return first
+		}
 		const done = await new Promise<boolean>((resolve) => {
 			const waiters = this.#resultWaiters.get(input.runId) ?? []
 			const waiter = { resolve }
@@ -3305,7 +3335,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				Math.max(0, input.waitMs),
 			)
 		})
-		void done
+		if (done) await flushBuildOutput()
 		return read() ?? { state: 'pending' }
 	}
 

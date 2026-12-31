@@ -775,6 +775,68 @@ export default async function run() {
 	expect(result.logs).toEqual(['[REDACTED SECRET] log'])
 })
 
+test.each(['secretSet', 'secretSetMany'])(
+	'%s retracts the original and encoded forms from earlier console output before storing a secret',
+	async (name) => {
+		silenceIncidentalRuntimeWarnings()
+		const secret = 'value to keep private:/=123'
+		const forms = [secret, encodeURIComponent(secret), btoa(secret)]
+		const seen: Array<string> = []
+		const redacted = forms.map(() => '[REDACTED SECRET]')
+		const onConsole = Object.assign(
+			async (lines: Array<string>) => {
+				seen.push(...lines)
+			},
+			{
+				redact: async (sanitize: (value: string) => string) => {
+					seen.splice(0, seen.length, ...seen.map(sanitize))
+				},
+			},
+		)
+		const handler = vi.fn(async () => {
+			expect(seen).toEqual(redacted)
+			return {}
+		})
+		const capability = secretSetRegistry().capabilityMap.secretSet!
+		const registry = registryWith({
+			...capability,
+			name,
+			handler,
+			domain: 'secrets',
+			description: 'Write credentials',
+			readOnly: false,
+			idempotent: false,
+			inputSchema: {},
+			outputSchema: {},
+		})
+		const executor = mockExecutor(async (providers) => {
+			const print = executor.calls[0]!.input.onConsole!
+			await print(forms)
+			expect(seen).toEqual(forms)
+			const entry = { name: 'example', value: secret }
+			await requireFn(
+				providers[0]!.fns,
+				name,
+			)(name === 'secretSet' ? entry : { secrets: [entry] })
+			await print(forms)
+			return { result: null, logs: forms }
+		})
+		const result = await runModuleWithRegistry(
+			{} as Env,
+			meCaller(),
+			'export default () => null',
+			undefined,
+			{
+				onConsole,
+				capabilityRegistry: registry,
+			},
+		)
+		expect(handler).toHaveBeenCalledOnce()
+		expect(seen).toEqual([...redacted, ...redacted])
+		expect(result.logs).toEqual(redacted)
+	},
+)
+
 test('buildKodyFns rejects package storage kody tools that collide with capabilities', async () => {
 	silenceIncidentalRuntimeWarnings()
 	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(

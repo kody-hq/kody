@@ -122,7 +122,12 @@ export async function buildScope(
 	const canSeeLogs = checkOrgWide(access, 'job:read').allowed
 	const canCancel = checkOrgWide(access, 'job:execute').allowed
 	const canPublish = checkOrgWide(access, 'package:publish').allowed
-	const snapshot = async (id: string, after?: number, wait = false) => {
+	const snapshot = async (
+		id: string,
+		after?: number,
+		wait = false,
+		outputRevision?: number,
+	) => {
 		const data = await withDeadline(
 			{
 				label: 'run_log.read_build_snapshot',
@@ -134,6 +139,7 @@ export async function buildScope(
 					id,
 					after,
 					wait,
+					outputRevision,
 					includeAttempts: canSeeLogs,
 				}),
 		)
@@ -324,18 +330,28 @@ export async function buildScope(
 				await cancelWorkflowRunForUser({ env, userId, workflowRunId: id })
 			).outcome
 		},
-		async read(id: string, after?: number) {
-			let page = await snapshot(id, after, after != null)
+		async read(id: string, after?: number, outputRevision = 0) {
+			let page = await snapshot(id, after, after != null, outputRevision)
 			if (stale(page)) {
 				// The workflow engine can stop an instance without a terminal write.
 				const fresh = await refresh(id)
 				if (fresh && fresh.status !== page.run.status)
 					page = await snapshot(id, after)
 			}
-			const events = page.events
+			// A later secret registration can revoke output behind this cursor.
+			// Rebuild the snapshot instead of appending to a stale transcript.
+			if (after != null && page.outputRevision !== outputRevision)
+				page = await snapshot(id)
+			let events = page.events
 			while (page.more) {
-				page = await snapshot(id, events.at(-1)?.seq)
-				events.push(...page.events)
+				const next = await snapshot(id, events.at(-1)?.seq)
+				if (next.outputRevision !== page.outputRevision) {
+					page = await snapshot(id)
+					events = page.events
+				} else {
+					page = next
+					events.push(...page.events)
+				}
 			}
 			const { run, previous, attempts } = page
 			const [binding, evidence] = await Promise.all([
@@ -373,6 +389,7 @@ export async function buildScope(
 			return {
 				run,
 				events,
+				...(page.outputRevision ? { outputRevision: page.outputRevision } : {}),
 				result,
 				...(evidence === 'unavailable' ? { resultUnavailable: true } : {}),
 				attempts,

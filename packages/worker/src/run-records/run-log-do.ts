@@ -1,4 +1,3 @@
-import type { BuildUploadProgress } from '@kody-internal/shared/execution-context-protocol/frames.ts'
 import {
 	initializeBuildHistory,
 	recordBuildUpload,
@@ -12,9 +11,11 @@ import {
 	buildOutputCutoff,
 	buildOutputRetentionMs,
 	decodeBuildEvent,
+	maskConsoleEntry,
 	redactBuildText,
 	type BuildEvent,
-	type BuildOutput,
+	type BuildOutputBatch,
+	type StoredBuildOutput,
 	type StoredBuildEvent,
 } from './build-output.ts'
 import {
@@ -212,7 +213,7 @@ const metaRunDayCountsSinceKey = 'run_day_counts_since'
 /** YYYYMMDD coverage floor for warm v27→v28 durable execution counts. Fresh DOs omit this. */
 const metaExecutionCountsSinceKey = 'execution_counts_since'
 /** Bump when initializeSchema's DDL set changes; warm objects skip DDL. */
-export const runLogSchemaVersion = 35
+export const runLogSchemaVersion = 36
 
 function utcDayToMetaInt(day: string): number {
 	return Number(day.replaceAll('-', ''))
@@ -4548,7 +4549,23 @@ class RunLogBase extends DurableObject<Env> {
 	}
 
 	async updateBuildUpload(input: BuildUploadChange) {
-		if (!recordBuildUpload(this.sql, input)) return false
+		if (
+			!this.ctx.storage.transactionSync(() =>
+				recordBuildUpload(this.sql, input),
+			)
+		) {
+			// A timed-out failure marker may already have committed. A retry
+			// acknowledges that terminal state without appending another event.
+			return (
+				input.type === 'failed' &&
+				this.sql
+					.exec(
+						"SELECT 1 FROM build_uploads WHERE id = ? AND status = 'errored'",
+						input.id,
+					)
+					.toArray().length > 0
+			)
+		}
 		this.notifyBuildListeners(
 			input.id,
 			input.type !== 'provider' && input.type !== 'provider_done',
@@ -4573,18 +4590,70 @@ class RunLogBase extends DurableObject<Env> {
 		return true
 	}
 
+	/** Revoke previously printed values before a capability saves them as
+	 * secrets. IDs are random per line. Neither the RPC nor the mask table
+	 * contains the value. Keep seq, output_lines and output_cost unchanged. */
+	async redactBuildOutput(input: { id: string; keys: Array<string> }) {
+		if (!input.keys.length) return
+		const { id, keys } = input
+		const revoked = new Set(keys)
+		this.ctx.storage.transactionSync(() => {
+			const inserted = this.sql.exec(
+				`INSERT OR IGNORE INTO build_output_masks(workflow_id, console_key)
+				 SELECT ?, value FROM json_each(?)`,
+				id,
+				JSON.stringify(keys),
+			)
+			if (!inserted.rowsWritten) return
+			const rows = this.sql
+				.exec<{ seq: number; output_json: string }>(
+					'SELECT seq, output_json FROM build_events WHERE workflow_id = ? AND output_json IS NOT NULL',
+					id,
+				)
+				.toArray()
+			for (const row of rows) {
+				const entries = JSON.parse(row.output_json) as Array<StoredBuildOutput>
+				let changed = false
+				for (const [index, entry] of entries.entries()) {
+					if (!entry.consoleKey || !revoked.has(entry.consoleKey)) continue
+					entries[index] = maskConsoleEntry(entry)
+					changed = true
+				}
+				if (changed)
+					this.sql.exec(
+						'UPDATE build_events SET output_json = ? WHERE seq = ?',
+						JSON.stringify(entries),
+						row.seq,
+					)
+			}
+		})
+		this.notifyBuildListeners(id)
+	}
+
 	/** Console output shares the progress cursor, never the public progress JSON. */
-	async appendBuildOutput(input: {
-		id: string
-		entries: Array<BuildOutput>
-		offset?: number
-		upload?: BuildUploadProgress
-	}) {
-		if (!input.entries.length) return
+	async appendBuildOutput(input: BuildOutputBatch) {
+		if (!input.entries.length || input.entries.length > buildOutputBatchSize)
+			return false
+		// Keep the journal and the replay cursor in one transaction. A failed
+		// response after commit can then be retried without duplicating output.
+		const result = this.ctx.storage.transactionSync(() =>
+			this.storeBuildOutput(input),
+		)
+		if (typeof result === 'boolean') return result
+		this.notifyBuildListeners(result.id, !!input.upload)
+		if (result.first) {
+			this.retentionIdleConfirmed = false
+			this.retentionAlarmArmed = false
+			await this.ensureRetentionAlarm()
+		}
+		return true
+	}
+
+	private storeBuildOutput(input: BuildOutputBatch) {
 		// A ticket can select only its own pre-publish record or the publish
 		// that created it. The HTTP body never identifies a workflow.
 		const route =
-			input.offset != null && input.id.startsWith('pb_')
+			!input.contextRunId && input.offset != null && input.id.startsWith('pb_')
 				? this.sql
 						.exec<{ workflow_id: string; output_offset: number }>(
 							'SELECT workflow_id, output_offset FROM build_provider_routes WHERE id = ?',
@@ -4592,7 +4661,6 @@ class RunLogBase extends DurableObject<Env> {
 						)
 						.toArray()[0]
 				: undefined
-		if (route && route.output_offset !== input.offset) return
 		const id = route?.workflow_id ?? input.id
 		const upload = id.startsWith('pb_')
 		const column = upload ? 'upload_id' : 'workflow_id'
@@ -4600,14 +4668,14 @@ class RunLogBase extends DurableObject<Env> {
 				AND output_cost IS NOT NULL ORDER BY seq DESC LIMIT 1) AS cost`
 		const row = upload
 			? this.sql
-					.exec<{ cost: number | null }>(
-						`${costQuery} FROM build_uploads WHERE id = ? AND completed_at IS NULL
-					AND expires_at > ? AND (? IS NULL OR (origin = 'cli' AND output_offset = ?))`,
+					.exec<{ cost: number | null; output_offset: number }>(
+						`${costQuery}, output_offset FROM build_uploads WHERE id = ? AND completed_at IS NULL
+					AND expires_at > ? AND (? IS NULL OR origin = ?)`,
 						id,
 						id,
 						new Date().toISOString(),
 						input.offset ?? null,
-						input.offset ?? null,
+						input.contextRunId ? 'context' : 'cli',
 					)
 					.toArray()[0]
 			: this.sql
@@ -4620,12 +4688,81 @@ class RunLogBase extends DurableObject<Env> {
 						...workflowProjectionTerminalStatuses,
 					)
 					.toArray()[0]
-		if (!row) return
+		// A final upload can race an outstanding batch. An already sealed
+		// upload has nothing left to retry and must not accept more lines.
+		if (!row)
+			return (
+				upload &&
+				!input.contextRunId &&
+				this.sql
+					.exec(
+						"SELECT 1 FROM build_uploads WHERE id = ? AND origin = 'cli' AND status = 'complete'",
+						id,
+					)
+					.toArray().length > 0
+			)
+		const { offset, contextRunId } = input
+		let fresh = input.entries
+		if (contextRunId && offset == null) return false
+		if (offset != null) {
+			const next = offset + fresh.length
+			const context = contextRunId
+				? this.sql
+						.exec<{ destination: string | null; output_offset: number }>(
+							`SELECT ${column} AS destination, output_offset FROM build_context_cursors WHERE run_id = ?`,
+							contextRunId,
+						)
+						.toArray()[0]
+				: undefined
+			if (context && context.destination !== id) return false
+			const cursor = contextRunId
+				? (context?.output_offset ?? 0)
+				: (route?.output_offset ??
+					('output_offset' in row ? row.output_offset : null))
+			if (typeof cursor !== 'number' || offset > cursor) return false
+			if (next <= cursor) return true
+			fresh = fresh.slice(cursor - offset)
+			if (contextRunId) {
+				this.sql.exec(
+					`INSERT INTO build_context_cursors(run_id, ${column}, output_offset)
+					 VALUES(?, ?, ?) ON CONFLICT(run_id) DO UPDATE SET output_offset = excluded.output_offset`,
+					contextRunId,
+					id,
+					next,
+				)
+			} else {
+				const table = route ? 'build_provider_routes' : 'build_uploads'
+				this.sql.exec(
+					`UPDATE ${table} SET output_offset = ? WHERE id = ?`,
+					next,
+					input.id,
+				)
+			}
+		}
 		let cost = row.cost ?? 0
 		let lines = 0
-		const entries: Array<BuildOutput> = []
-		for (const entry of input.entries.slice(0, buildOutputBatchSize)) {
+		const keys = fresh.flatMap((entry) =>
+			entry.consoleKey ? [entry.consoleKey] : [],
+		)
+		const revoked = keys.length
+			? new Set(
+					this.sql
+						.exec<{ console_key: string }>(
+							'SELECT console_key FROM build_output_masks WHERE workflow_id = ? AND console_key IN (SELECT value FROM json_each(?))',
+							id,
+							JSON.stringify(keys),
+						)
+						.toArray()
+						.map((row) => row.console_key),
+				)
+			: undefined
+		const entries: Array<StoredBuildOutput> = []
+		for (const raw of fresh) {
 			if (cost >= buildOutputBudget) break
+			const entry =
+				raw.consoleKey && revoked?.has(raw.consoleKey)
+					? maskConsoleEntry(raw)
+					: raw
 			const message = truncateUtf8(
 				redactBuildText(entry.message),
 				runRecordMaxTextBytes,
@@ -4653,16 +4790,8 @@ class RunLogBase extends DurableObject<Env> {
 		}
 		// Keep the transport cursor moving even after the private log is
 		// full. A later, validated upload count still belongs on the timeline.
-		if ((upload || route) && input.offset != null) {
-			const table = route ? 'build_provider_routes' : 'build_uploads'
-			this.sql.exec(
-				`UPDATE ${table} SET output_offset = ? WHERE id = ?`,
-				input.offset + input.entries.length,
-				input.id,
-			)
-		}
 		const progress = input.upload
-		if (!entries.length && !progress) return
+		if (!entries.length && !progress) return true
 		const asset = progress?.unit === 'asset'
 		const phase = progress
 			? asset
@@ -4703,13 +4832,7 @@ class RunLogBase extends DurableObject<Env> {
 			lines || null,
 			cost,
 		)
-		this.notifyBuildListeners(id, !!progress)
-		if (row.cost == null) {
-			// The first batch creates a shorter retention deadline than a run.
-			this.retentionIdleConfirmed = false
-			this.retentionAlarmArmed = false
-			await this.ensureRetentionAlarm()
-		}
+		return { id, first: row.cost == null }
 	}
 
 	private notifyBuildListeners(id: string, listChanged = false) {
@@ -4761,6 +4884,15 @@ class RunLogBase extends DurableObject<Env> {
 		const record = queryBuilds(this.sql, { id, owner, limit: 1 }).records[0]
 		if (!record) return null
 		const upload = isUploadBuild(record.run.kind)
+		const outputRevision =
+			input.includeAttempts && !upload
+				? this.sql
+						.exec<{ revision: number }>(
+							'SELECT COUNT(*) AS revision FROM build_output_masks WHERE workflow_id = ?',
+							id,
+						)
+						.one().revision
+				: 0
 		const events = this.sql
 			.exec<StoredBuildEvent>(
 				`SELECT seq, at, phase, message, output_lines,
@@ -4790,6 +4922,7 @@ class RunLogBase extends DurableObject<Env> {
 			Date.now() - Date.parse(record.run.ended) < 30_000
 		return {
 			...record,
+			outputRevision,
 			events,
 			more,
 			related,
@@ -4815,12 +4948,14 @@ class RunLogBase extends DurableObject<Env> {
 		after?: number
 		wait?: boolean
 		includeAttempts?: boolean
+		outputRevision?: number
 	}) {
 		const { id } = input
 		const first = this.buildSnapshot(input)
 		if (
 			!first ||
 			!(first.run.active || first.awaitingPublish) ||
+			first.outputRevision !== (input.outputRevision ?? 0) ||
 			first.events.length ||
 			!input.wait
 		)
@@ -6980,6 +7115,7 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 	updateBuildUpload: RunLogBase['updateBuildUpload']
 	waitForProviderUpload: RunLogBase['waitForProviderUpload']
 	appendBuildOutput: RunLogBase['appendBuildOutput']
+	redactBuildOutput: RunLogBase['redactBuildOutput']
 	readBuildSnapshot: RunLogBase['readBuildSnapshot']
 	listBuilds: RunLogBase['listBuilds']
 	getWorkflowProjection: (input: {

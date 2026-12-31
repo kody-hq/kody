@@ -2969,6 +2969,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			)
 		}
 		return await runPackageCheckWorkflow({
+			waitUntil: (work) => this.ctx.waitUntil(work),
 			env: this.env,
 			userId: payload.userId,
 			workflowId: instanceId,

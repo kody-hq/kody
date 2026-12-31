@@ -83,9 +83,6 @@ export async function dispatchProvider(input: {
 		// A provider receives an upload ticket as an argument. Redact it in
 		// addition to the execution's tracked credentials before streaming.
 		const redactor = createExecutionSecretRedactor()
-		const report = input.buildWorkflowId
-			? buildConsoleReporter(env, orgId, input.buildWorkflowId)
-			: undefined
 		const invoke = (
 			name: string,
 			params: Record<string, unknown>,
@@ -110,10 +107,15 @@ export async function dispatchProvider(input: {
 				topic: null,
 				notFoundCode: 'export_not_found',
 				executorTimeoutMs: timeout,
-				...(report
+				...(input.buildWorkflowId
 					? {
-							onConsole: (lines: Array<string>) =>
-								report(lines.map((line) => redactor.redactLogMessage(line))),
+							onConsole: buildConsoleReporter(
+								env,
+								orgId,
+								input.buildWorkflowId,
+								undefined,
+								redactor.redactLogMessage,
+							),
 						}
 					: {}),
 				signal: AbortSignal.timeout(timeout),
@@ -184,7 +186,8 @@ export async function dispatchProvider(input: {
 				sourceId: input.sourceId,
 				commit,
 			}))
-		if (report) trackSecretValueForms(redactor.track, created.ticket)
+		if (input.buildWorkflowId)
+			trackSecretValueForms(redactor.track, created.ticket)
 		try {
 			const outcome = await invoke(
 				builderExport,

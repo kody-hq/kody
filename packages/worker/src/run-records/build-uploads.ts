@@ -63,6 +63,26 @@ export function initializeBuildHistory(
 	sql.exec(
 		'CREATE INDEX IF NOT EXISTS idx_build_uploads_retention ON build_uploads(completed_at) WHERE completed_at IS NOT NULL',
 	)
+	// A publish can try multiple execution contexts. Each committed lease
+	// replays its own transcript, even when all attempts share a workflow.
+	sql.exec(`CREATE TABLE IF NOT EXISTS build_context_cursors (
+		run_id TEXT PRIMARY KEY,
+		workflow_id TEXT REFERENCES workflow_projections(id) ON DELETE CASCADE,
+		upload_id TEXT REFERENCES build_uploads(id) ON DELETE CASCADE,
+		output_offset INTEGER NOT NULL,
+		CHECK ((workflow_id IS NULL) != (upload_id IS NULL))
+	)`)
+	for (const column of ['workflow_id', 'upload_id'])
+		sql.exec(
+			`CREATE INDEX IF NOT EXISTS idx_build_context_${column} ON build_context_cursors(${column}) WHERE ${column} IS NOT NULL`,
+		)
+	// Keep the mask even if the console RPC is still in flight. Nothing
+	// here contains a secret or any of the text that was removed.
+	sql.exec(`CREATE TABLE IF NOT EXISTS build_output_masks (
+		workflow_id TEXT NOT NULL REFERENCES workflow_projections(id) ON DELETE CASCADE,
+		console_key TEXT NOT NULL,
+		PRIMARY KEY(workflow_id, console_key)
+	)`)
 	// Older event journals had only the workflow foreign key. Preserve
 	// their cursors, including line links issued before live output existed.
 	const migrate =

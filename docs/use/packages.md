@@ -1148,6 +1148,9 @@ rate and median.
   daemon to stream output from your own machine. You need `job:read` for this
   output. **Issues** narrows the log to warnings and errors. A reconnect picks
   up at the last line you received.
+- Register secrets before the executor uses them. If you register a secret after
+  printing it, Kody removes matching output from the stored build log and
+  refreshes open viewers. Someone may already have seen or copied it.
 - **Pause scrolling** holds your place while output continues to arrive.
   **Follow log** jumps to the newest line. Search with **Enter** and
   **Shift+Enter**. **Esc** clears the search.
@@ -1164,8 +1167,8 @@ rate and median.
 - **Rerun checks** uses the original commit even if the branch moved. Neither
   action publishes. For uploads, run `kody dev check` again from the working
   tree. For protected packages, open a merge request.
-- When a compiler error includes a file and line number, select the file link to
-  open that line at the checked commit.
+- Select the line number beside a compiler error. If Kody recognizes the file
+  and line, open the link above the log to see the source at the checked commit.
 - For a successful publish, open **Artifacts** to see entry points, builders and
   hashes, or download the manifest. Cancelling an in-progress publish leaves any
   release that already went live in place.

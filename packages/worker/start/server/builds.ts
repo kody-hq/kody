@@ -165,6 +165,7 @@ export const watchBuilds = createServerFn({ method: 'POST' })
 				type: z.literal('detail'),
 				after: z.number().int().nonnegative(),
 				withOutput: z.boolean(),
+				outputRevision: z.number().int().nonnegative().optional(),
 			}),
 			scope.extend({
 				type: z.literal('history'),

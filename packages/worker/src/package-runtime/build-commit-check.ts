@@ -22,6 +22,10 @@ import {
 	resolveArtifactSourceNamedRef,
 } from '#worker/repo/artifacts.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
+import {
+	createRepoChecksError,
+	RepoChecksPlatformError,
+} from '#worker/repo/repo-checks-failed-error.ts'
 import { packageRunResultKey } from '#worker/repo/package-run-staging-keys.ts'
 import {
 	packageOwnerEntitlementEmail,
@@ -226,6 +230,12 @@ export async function runCommitCheck(
 				},
 			),
 	)
+	// Classify before reducing diagnostics. A lost staging object can be
+	// retried by the workflow, while a broken package needs an author edit.
+	if (!result.ok) {
+		const failure = createRepoChecksError(result.results)
+		if (failure instanceof RepoChecksPlatformError) throw failure
+	}
 	const checks = result.results.map(({ kind, ok, message }) => ({
 		kind,
 		ok,

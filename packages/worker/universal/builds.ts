@@ -41,10 +41,22 @@ export type BuildView = BuildFilters & {
 	executor?: boolean
 }
 
+// TanStack Router writes JSON strings for quoted phrases and for text
+// like 123. Raw URLs can also contain the same numbers without quotes.
+function buildQuery(raw: string | null) {
+	if (!raw?.startsWith('"')) return raw
+	try {
+		const value: unknown = JSON.parse(raw)
+		return typeof value === 'string' ? value : raw
+	} catch {
+		return raw
+	}
+}
+
 export function buildFilters(search: string): BuildFilters {
 	const params = new URLSearchParams(search)
 	const repo = params.get('repo')?.trim().slice(0, 256)
-	const q = params.get('q')?.trim().slice(0, 256)
+	const q = buildQuery(params.get('q'))?.trim().slice(0, 256)
 	return {
 		repo: repo || undefined,
 		before: params.get('before')?.slice(0, 1024) || undefined,
@@ -86,7 +98,11 @@ export function buildsHref(orgSlug: string, view: BuildView = {}, id?: string) {
 		'after',
 	] as const) {
 		const value = view[key]
-		if (value) params.set(key, value)
+		if (value)
+			params.set(
+				key,
+				key === 'q' && value.startsWith('"') ? JSON.stringify(value) : value,
+			)
 	}
 	if (id && view.log) params.set('log', '1')
 	if (id && view.executor) params.set('executor', '1')

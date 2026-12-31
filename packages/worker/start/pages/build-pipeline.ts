@@ -315,13 +315,15 @@ export function pipeline(detail: BuildDetail, now: number) {
 					? 'active'
 					: stage.task === 'passed'
 						? 'passed'
-						: last && !failure
-							? run.state
-							: stage.phase === 'finish' ||
-								  stage.phase === 'startup' ||
-								  stage.phase === 'retry'
-								? 'finished'
-								: 'passed'
+						: stage.task === 'started' && run.state === 'cancelled'
+							? 'cancelled'
+							: last && !failure
+								? run.state
+								: stage.phase === 'finish' ||
+									  stage.phase === 'startup' ||
+									  stage.phase === 'retry'
+									? 'finished'
+									: 'passed'
 		return {
 			...stage,
 			offset,

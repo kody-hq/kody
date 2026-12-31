@@ -1,5 +1,6 @@
 import { redactKodyCredentials } from '@kody-internal/shared/api-token-format.ts'
 import type { RunLogLevel } from './types.ts'
+import type { BuildUploadProgress } from '@kody-internal/shared/execution-context-protocol/frames.ts'
 import { redactGuestClaimLinks } from '#universal/guest-claim-link.ts'
 
 export type CheckBatch = {
@@ -26,6 +27,30 @@ export type BuildEvent = {
 	output?: Array<BuildOutput>
 	/** Reserve line numbers even after expiry or when a reader lacks job:read. */
 	outputLines?: number
+}
+
+export type BuildOutputBatch = {
+	id: string
+	entries: Array<StoredBuildOutput>
+	offset?: number
+	contextRunId?: string
+	upload?: BuildUploadProgress
+}
+
+// Opaque, host-only keys let the executor revoke a previously printed
+// value without sending the credential itself to the log service.
+export type StoredBuildOutput = BuildOutput & { consoleKey?: string }
+export type ConsoleObserver = {
+	(lines: Array<string>): Promise<void>
+	redact?: (sanitize: (line: string) => string) => Promise<void>
+}
+
+export function maskConsoleEntry(entry: StoredBuildOutput): StoredBuildOutput {
+	return {
+		...entry,
+		message:
+			'[REDACTED SECRET]' + '\n'.repeat(entry.message.split('\n').length - 1),
+	}
 }
 
 export const buildOutputRetentionMs = 24 * 60 * 60 * 1_000
@@ -58,7 +83,11 @@ export function decodeBuildEvent<T extends StoredBuildEvent>(
 		...event,
 		...(output_lines ? { outputLines: output_lines } : {}),
 		...(output_json
-			? { output: JSON.parse(output_json) as Array<BuildOutput> }
+			? {
+					output: (JSON.parse(output_json) as Array<StoredBuildOutput>).map(
+						({ consoleKey: _key, ...entry }) => entry,
+					),
+				}
 			: {}),
 	}
 }

@@ -155,7 +155,11 @@ async function run(
 	const harness = createEnv(upload)
 	const steps: Array<string> = []
 	const progress: Array<WorkflowProjectionProgress> = []
+	const pending: Array<Promise<unknown>> = []
 	const summary = await runPackageCheckWorkflow({
+		waitUntil(work) {
+			pending.push(work)
+		},
 		env: harness.env,
 		userId,
 		workflowId,
@@ -169,6 +173,7 @@ async function run(
 			progress.push(value)
 		},
 	})
+	await Promise.all(pending)
 	const stored = harness.objects.get(packageRunResultKey(userId, workflowId))
 	return {
 		...harness,
@@ -274,6 +279,7 @@ test('a build isolate memory limit is stored as a failed package check', async (
 
 	await expect(
 		runPackageCheckWorkflow({
+			waitUntil: vi.fn(),
 			env,
 			userId,
 			workflowId,

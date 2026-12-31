@@ -374,8 +374,13 @@ async function runPublishBuildRoute(input: {
 			},
 		)
 		if (!delivered) return { kind: 'output_unavailable' }
-		if (failed && row.origin === 'cli')
-			await reportBuildUpload(input.env, owner, { type: 'failed', id: row.id })
+		if (failed && row.origin === 'cli') {
+			const recorded = await reportBuildUpload(input.env, owner, {
+				type: 'failed',
+				id: row.id,
+			})
+			if (!recorded) return { kind: 'output_unavailable' }
+		}
 		return json({ ok: true })
 	}
 	const key = publishBuildBlobKey(row.id, route.sha256)

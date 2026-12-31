@@ -1951,7 +1951,8 @@ export async function setWorkflowProjectionProgress(input: {
 	return await withDeadline(
 		{
 			label: 'run_log.set_workflow_projection_progress',
-			timeoutMs: outboundTimeoutMs.durableObject,
+			// A progress update shares the workflow step's execution deadline.
+			timeoutMs: 2000,
 		},
 		() =>
 			runLogRpc({

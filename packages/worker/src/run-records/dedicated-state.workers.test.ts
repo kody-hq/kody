@@ -2294,6 +2294,62 @@ test('builder output is bounded, expires independently and never changes the cur
 	)
 })
 
+test('a context replay resumes at the committed line even when frames overlap or a response was lost', async () => {
+	const owner = uniqueUserId('context-replay')
+	const rpc = runLogRpc({ env, userId: owner })
+	const workflow = 'dynwf-publish'
+	const upload = 'pb_context'
+	await upsertWorkflow(owner, workflow, {
+		workflowName: 'packagePublishExternalPush',
+		isPackageBuild: true,
+		status: 'running',
+	})
+	await rpc.updateBuildUpload({
+		type: 'start',
+		id: upload,
+		packageId: 'package',
+		sourceId: 'source',
+		origin: 'context',
+		commit: 'c'.repeat(40),
+		repo: 'book',
+		gitRef: 'refs/heads/main',
+		expiresAt: new Date(Date.now() + 60_000).toISOString(),
+	})
+	for (const id of [workflow, upload]) {
+		const write = (
+			offset: number,
+			lines: Array<string>,
+			contextRunId = 'lease-' + id,
+		) =>
+			rpc.appendBuildOutput({
+				id,
+				contextRunId,
+				offset,
+				entries: lines.map((message) => ({
+					source: 'builder',
+					level: 'log',
+					message,
+				})),
+			})
+		expect(await write(1, ['out of order'])).toBe(false)
+		expect(await write(0, ['one', 'two'])).toBe(true)
+		expect(await write(0, ['one', 'two'])).toBe(true)
+		expect(await write(1, ['two', 'three'])).toBe(true)
+		expect(await write(3, ['four'])).toBe(true)
+		expect(await write(0, ['other attempt'], 'other-' + id)).toBe(true)
+		const snapshot = await rpc.readBuildSnapshot({
+			id,
+			owner,
+			includeAttempts: true,
+		})
+		expect(
+			snapshot?.events.flatMap(
+				(e) => e.output?.map((line) => line.message) ?? [],
+			),
+		).toEqual(['one', 'two', 'three', 'four', 'other attempt'])
+	}
+})
+
 test('adding pre-publish builds preserves workflow cursors and existing live events on upgrade', async () => {
 	const owner = uniqueUserId('build-upgrade')
 	const id = 'build-upgrade'

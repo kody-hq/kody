@@ -12,7 +12,13 @@ export type BuildUpdate =
 export function buildFeedResponse(
 	scope: Scope,
 	input:
-		| { type: 'detail'; id: string; after: number; withOutput: boolean }
+		| {
+				type: 'detail'
+				id: string
+				after: number
+				withOutput: boolean
+				outputRevision?: number
+		  }
 		| { type: 'history'; filters: BuildFilters; revision: string },
 	signal: AbortSignal,
 	defer: (task: Promise<unknown>) => void,
@@ -24,6 +30,7 @@ export function buildFeedResponse(
 			? input.after
 			: undefined
 	let revision = input.type === 'history' ? input.revision : undefined
+	let outputRevision = input.type === 'detail' ? (input.outputRevision ?? 0) : 0
 	let cancelled = false
 	let frames = 0
 	const stream = new ReadableStream<Uint8Array>({
@@ -33,7 +40,9 @@ export function buildFeedResponse(
 			let update: BuildUpdate
 			let terminal = false
 			if (input.type === 'detail') {
-				const data = await scope.read(input.id, cursor)
+				const data = await scope.read(input.id, cursor, outputRevision)
+				if ((data.outputRevision ?? 0) !== outputRevision) cursor = undefined
+				outputRevision = data.outputRevision ?? 0
 				update = { type: 'detail', after: cursor, data }
 				cursor = data.events.at(-1)?.seq ?? cursor ?? 0
 				terminal = !data.run.active && !data.awaitingPublish

@@ -1,4 +1,5 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import type { ConsoleObserver } from '#worker/run-records/build-output.ts'
 import { reportedCallerModulesForArtifact } from '#worker/package-runtime/module-graph-artifacts.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -162,7 +163,7 @@ export type SavedPackageModuleRunInput = {
 	 * webhook callers pass the background budget for their export invocations.
 	 */
 	executorTimeoutMs?: number | null
-	onConsole?: (lines: Array<string>) => Promise<void>
+	onConsole?: ConsoleObserver
 	/** Parent execute deadline for cooperative cancellation of nested invokes. */
 	signal?: AbortSignal
 	/**

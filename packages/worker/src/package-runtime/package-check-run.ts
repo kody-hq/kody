@@ -142,6 +142,7 @@ export async function runPackageCheckWorkflow(input: {
 	/** Caller the run acts as, for the unmappable-credentials notice. */
 	request: RequestContext | null
 	step: StepRunner
+	waitUntil: (work: Promise<unknown>) => void
 	reportProgress: (progress: WorkflowProjectionProgress) => Promise<void>
 }): Promise<PackageCheckRunSummary> {
 	const { env, userId, params, step } = input
@@ -158,11 +159,11 @@ export async function runPackageCheckWorkflow(input: {
 	let checkRepo: string | undefined
 	const progress = async (value: WorkflowProjectionProgress) => {
 		// A failed progress write must not fail the check.
-		await input
-			.reportProgress(checkRepo ? { ...value, checkRepo } : value)
-			.catch((error: unknown) =>
-				reportHandledError('package-check-progress', error),
-			)
+		try {
+			await input.reportProgress(checkRepo ? { ...value, checkRepo } : value)
+		} catch (error) {
+			reportHandledError('package-check-progress', error)
+		}
 	}
 	const finish = async (result: Omit<PackageCheckRunResult, 'kind'>) =>
 		await step('store check result', async () => {
@@ -296,13 +297,16 @@ export async function runPackageCheckWorkflow(input: {
 		) {
 			const artifactStagingKey = prepared.artifactStagingKey
 			const manifestContent = prepared.manifestContent
+			await progress({
+				phase: existing ? 'artifact_reuse_scan' : 'artifact_build',
+				message: existing
+					? 'Finding artifacts unchanged since the published commit.'
+					: 'Building runtime artifacts.',
+			})
 			const built = await step('build runtime artifacts', async () => {
-				await progress({
-					phase: existing ? 'artifact_reuse_scan' : 'artifact_build',
-					message: existing
-						? 'Finding artifacts unchanged since the published commit.'
-						: 'Building runtime artifacts.',
-				})
+				const { targets } = (
+					await import('#worker/run-records/build-progress.ts')
+				).buildCheckReporter(env, userId, { id: input.workflowId })
 				return runPackageCheckArtifactBuild({
 					runner: artifactRunner,
 					stagingKey: artifactStagingKey,
@@ -319,16 +323,18 @@ export async function runPackageCheckWorkflow(input: {
 								reuseSource: existing.source,
 							}
 						: {}),
-					onTargets: (
-						await import('#worker/run-records/build-progress.ts')
-					).buildCheckReporter(env, userId, { id: input.workflowId }).targets,
-					onChunkDone: async ({ done, total }) =>
-						progress({
-							phase: 'artifact_build',
-							message: `Built ${done} of ${total} artifact chunks.`,
-							done,
-							total,
-						}),
+					onTargets: async (chunk, outcome) => {
+						input.waitUntil(targets(chunk, outcome))
+					},
+					onChunkDone: ({ done, total }) =>
+						input.waitUntil(
+							progress({
+								phase: 'artifact_build',
+								message: `Built ${done} of ${total} artifact chunks.`,
+								done,
+								total,
+							}),
+						),
 				})
 			})
 			results[deferredIndex] = built

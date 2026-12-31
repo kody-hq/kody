@@ -94,6 +94,58 @@ function createEnv(overrides: Partial<Env> = {}) {
 	} as unknown as Env
 }
 
+test('the final check summary can retry a failed incremental delivery without repeating successes', async () => {
+	const { buildCheckReporter } = await import('./build-progress.ts')
+	const appendBuildOutput = vi
+		.fn()
+		.mockRejectedValueOnce(new Error('RunLog unavailable'))
+		.mockResolvedValue(undefined)
+	const env = createEnv({
+		RUN_LOG: {
+			idFromName: () => ({}),
+			get: () => ({ appendBuildOutput }),
+		} as unknown as Env['RUN_LOG'],
+	})
+	consoleWarn.mockImplementation(() => {})
+	const report = buildCheckReporter(env, ownerIdFromStored('alice'), {
+		id: 'workflow',
+	})
+	const result = { kind: 'typecheck', ok: false, message: 'Missing type.' }
+	await report.results([result])
+	await report.results([result, result])
+	await report.results([result])
+	expect(appendBuildOutput).toHaveBeenCalledTimes(2)
+	expect(appendBuildOutput.mock.calls[1]).toEqual(
+		appendBuildOutput.mock.calls[0],
+	)
+})
+
+test('a stalled progress write releases the check after two seconds', async () => {
+	const { buildCheckReporter } = await import('./build-progress.ts')
+	const setWorkflowProjectionProgress = vi.fn(
+		() => new Promise<never>(() => {}),
+	)
+	const env = createEnv({
+		RUN_LOG: {
+			idFromName: () => ({}),
+			get: () => ({ setWorkflowProjectionProgress }),
+		} as unknown as Env['RUN_LOG'],
+	})
+	consoleWarn.mockImplementation(() => {})
+	vi.useFakeTimers()
+	try {
+		const report = buildCheckReporter(env, ownerIdFromStored('alice'), {
+			id: 'workflow',
+		})
+		const task = report.task('typecheck', 'started')
+		await vi.advanceTimersByTimeAsync(2000)
+		await task
+		expect(setWorkflowProjectionProgress).toHaveBeenCalledOnce()
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
 test('a stalled log observer cannot stall each batch of the same execution', async () => {
 	const { buildConsoleReporter, reportBuilderOutput } =
 		await import('./build-progress.ts')

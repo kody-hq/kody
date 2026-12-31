@@ -313,7 +313,8 @@ async function createBuild(
 			context: args.context ?? null,
 		})
 	} finally {
-		if (stream)
+		// A timed-out start may already have committed in RunLog.
+		if (!args.assets_only)
 			await reportBuildUpload(ctx.env, userId, {
 				type: dispatched?.kind === 'context' ? 'sealed' : 'failed',
 				id: created.buildId,

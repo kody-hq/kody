@@ -134,16 +134,22 @@ const transientListError = new Error(
 	'list: We encountered an internal error. Please try again. (10001)',
 )
 
-test('a local writer can retry a log batch after storage is unavailable', async () => {
-	await expect(
-		call(
-			'POST',
-			'/v1/publish-builds/' + row.id + '/log',
-			JSON.stringify({ lines: ['First message'], offset: 0 }),
-		),
-	).rejects.toMatchObject({ status: 503 })
-	expect(buildRow().status).toBe('uploading')
-})
+test.each([
+	{ lines: ['First message'], offset: 0 },
+	{ lines: [], offset: 1, failed: true },
+])(
+	'a local writer can retry output and failure markers after storage is unavailable (%j)',
+	async (payload) => {
+		await expect(
+			call(
+				'POST',
+				'/v1/publish-builds/' + row.id + '/log',
+				JSON.stringify(payload),
+			),
+		).rejects.toMatchObject({ status: 503 })
+		expect(buildRow().status).toBe('uploading')
+	},
+)
 
 test('a retried chunk upload is a no-op and status lists it for resume', async () => {
 	const sha = await sha256Hex(chunk)

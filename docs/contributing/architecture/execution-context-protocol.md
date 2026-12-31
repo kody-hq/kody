@@ -18,8 +18,12 @@ A publish build can request `streamOutput: true`. The daemon then sends signed
 optional asset or bundle chunk counts. The session accepts only an active,
 committed build with a server-assigned destination. The daemon keeps the
 redacted transcript until the result is acknowledged. On reconnect it replays
-the lines and the last upload count. The receiver skips overlapping lines. The
-CLI and daemon cap each transcript at 1,024 entries and 262,144 characters.
+the lines and the last upload count. RunLog stores the next offset with the
+lines so a replay can skip any overlap. The session advances its saved offset
+only after RunLog accepts the write. The session saves the run result before
+sending `run.result.ack` and never waits on log delivery to save it.
+
+The CLI and daemon cap each transcript at 1,024 entries and 262,144 characters.
 After truncation, they keep space for upload counts at 5% intervals for each
 transfer and up to 24 final diagnostic lines if the builder fails. Older daemons
 can complete the same build without sending frames.

@@ -79,7 +79,7 @@ export async function runPackageCheckArtifactBuild(input: {
 	/** Called once the reuse scan settles, before any build starts. */
 	onReuseScanDone?: () => Promise<void>
 	/** Called as build chunks (one throwaway isolate each) settle. */
-	onChunkDone?: (progress: { done: number; total: number }) => Promise<void>
+	onChunkDone?: (progress: { done: number; total: number }) => void
 	onTargets?: ArtifactChunkObserver
 }): Promise<RepoCheckResult> {
 	const manifest = parseAuthoredPackageJson({
@@ -123,7 +123,7 @@ async function buildStagedTargets(input: {
 	) => void
 	reuseSource?: Pick<EntitySourceRow, 'id' | 'manifest_path' | 'source_root'>
 	onReuseScanDone?: () => Promise<void>
-	onChunkDone?: (progress: { done: number; total: number }) => Promise<void>
+	onChunkDone?: (progress: { done: number; total: number }) => void
 	onTargets?: ArtifactChunkObserver
 	allTargets: Array<PublishedPackageArtifactBuildTarget>
 	stagingKey: string
@@ -181,7 +181,8 @@ async function buildStagedTargets(input: {
 	const chunks = chunkArtifactTargetsPerIsolate(targets)
 	const totalChunks = chunks.length
 	let doneChunks = 0
-	await input.onChunkDone?.({ done: 0, total: totalChunks })
+	// Start the next wave even if the progress store is slow or unavailable.
+	input.onChunkDone?.({ done: 0, total: totalChunks })
 	await runIsolatedArtifactRebuildWaves({
 		chunks,
 		serial: input.serialChunks,
@@ -219,10 +220,8 @@ async function buildStagedTargets(input: {
 		},
 		onChunkSettled: async (chunk, outcome) => {
 			doneChunks += 1
-			await Promise.all([
-				input.onTargets?.(chunk, outcome),
-				input.onChunkDone?.({ done: doneChunks, total: totalChunks }),
-			])
+			input.onChunkDone?.({ done: doneChunks, total: totalChunks })
+			await input.onTargets?.(chunk, outcome)
 		},
 		recordChunk: (chunk, result) => {
 			if (result.status === 'rejected') {
