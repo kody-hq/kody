@@ -1,0 +1,51 @@
+{
+  "name": "@kodycodes/cli",
+  "version": "4.5.0",
+  "description": "Official Kody CLI: login, secure token storage, search, and execute over the OpenAPI.",
+  "type": "module",
+  "bin": {
+    "kody": "dist/bin.js"
+  },
+  "main": "./dist/cli.js",
+  "types": "./dist/cli.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/cli.d.ts",
+      "default": "./dist/cli.js"
+    }
+  },
+  "files": [
+    "dist",
+    "skills"
+  ],
+  "license": "MIT",
+  "author": "Kent C. Dodds <me@kentcdodds.com> (https://kentcdodds.com)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kody-hq/kody.git",
+    "directory": "packages/cli"
+  },
+  "bugs": {
+    "url": "https://github.com/kody-hq/kody/issues"
+  },
+  "homepage": "https://kody.codes",
+  "keywords": [
+    "kody",
+    "mcp",
+    "cli",
+    "oauth"
+  ],
+  "engines": {
+    "node": ">=22.19"
+  },
+  "dependencies": {
+    "@napi-rs/keyring": "^2.1.0",
+    "esbuild": "^0.28.2",
+    "ignore": "^7.0.5",
+    "ps-list": "^9.0.0",
+    "xstate": "6.0.0-beta.1"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

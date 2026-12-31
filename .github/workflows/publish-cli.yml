@@ -1,0 +1,25 @@
+name: Publish CLI
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: publish-cli
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: npm install --global npm@11.21.3 --ignore-scripts
+      - run: node tools/ci/github-cli-publish.ts
+on:
+  push:
+    branches:
+      - kody-release-cli
