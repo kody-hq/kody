@@ -18,7 +18,12 @@ import { buildsHref, buildFilters, buildView } from '#universal/builds.ts'
 import { renderHighlightedCode } from '../components/syntax-highlight.tsx'
 import { plainHighlightedCode } from '#universal/highlighted-code.ts'
 import { artifactLabel } from './build-artifacts.tsx'
-import { buildUpdates, mergeBuildUpdate } from './build-stream.ts'
+import {
+	applyBuildFrame,
+	buildUpdates,
+	mergeBuildUpdate,
+} from './build-stream.ts'
+import { buildDetailQuery } from '../builds-query.ts'
 import { BuildReport } from './workspace-builds.tsx'
 import type { ComponentProps } from 'react'
 
@@ -703,27 +708,124 @@ test('a reconnect deduplicates overlap, keeps out-of-order lines, and drops priv
 		asOf: live.asOf - 1,
 		events: [detail.events[1]!, output],
 	}
-	const next = mergeBuildUpdate(live, {
-		type: 'detail',
-		after: 1,
-		data: batch,
-	})!
+	const next = mergeBuildUpdate(
+		live,
+		{
+			type: 'detail',
+			after: 1,
+			data: batch,
+		},
+		true,
+	)!
 	expect(next.events.map((e) => e.seq)).toEqual([1, 2, 6])
 	expect(next.asOf).toBe(live.asOf)
 	expect(
-		mergeBuildUpdate(next, { type: 'detail', after: 1, data: batch }),
+		mergeBuildUpdate(next, { type: 'detail', after: 1, data: batch }, true),
 	).toEqual(next)
 	const restricted = { ...live, canViewWorkflow: false }
-	expect(mergeBuildUpdate(next, { type: 'detail', data: restricted })).toBe(
-		restricted,
-	)
 	expect(
-		mergeBuildUpdate(restricted, { type: 'detail', after: 1, data: batch }),
+		mergeBuildUpdate(next, { type: 'detail', data: restricted }, true),
 	).toBe(restricted)
 	expect(
-		mergeBuildUpdate(detail, { type: 'detail', after: 1, data: batch }),
+		mergeBuildUpdate(
+			restricted,
+			{ type: 'detail', after: 1, data: batch },
+			true,
+		),
+	).toBe(restricted)
+	expect(
+		mergeBuildUpdate(detail, { type: 'detail', after: 1, data: batch }, true),
 	).toBe(detail)
 })
+
+test('a revoked subscription cannot restore a full private frame, including a terminal replay', () => {
+	const client = new QueryClient()
+	const { queryKey } = buildDetailQuery('alice', {
+		orgSlug: 'team',
+		id: detail.run.id,
+	})
+	const restricted = {
+		...detail,
+		run: { ...detail.run, active: true },
+		canViewWorkflow: false,
+		events: [],
+		attempts: [],
+	}
+	client.setQueryData(queryKey, restricted)
+	const frame = {
+		type: 'detail',
+		data: { ...detail, outputRevision: 1 },
+	} as const
+	expect(applyBuildFrame(client, queryKey, true, frame)).toBe(false)
+	expect(client.getQueryData(queryKey)).toBe(restricted)
+	// A new request opened from the restricted snapshot may restore a grant.
+	expect(applyBuildFrame(client, queryKey, false, frame)).toBe(true)
+	expect(client.getQueryData(queryKey)).toEqual(frame.data)
+	expect(
+		applyBuildFrame(client, queryKey, false, {
+			type: 'detail',
+			data: restricted,
+		}),
+	).toBe(false)
+	expect(client.getQueryData(queryKey)).toEqual(frame.data)
+	client.clear()
+})
+
+test.each(['mask', 'revoke'])(
+	'a late detail refetch cannot undo a stream %s',
+	async (change) => {
+		const client = new QueryClient()
+		const page = buildDetailQuery('alice', {
+			orgSlug: 'team',
+			id: detail.run.id,
+		})
+		const live = { ...detail, run: { ...detail.run, active: true } }
+		client.setQueryData(page.queryKey, live)
+		let release!: (data: BuildDetail) => void
+		const request = new Promise<BuildDetail>((resolve) => {
+			release = resolve
+		})
+		let signal!: AbortSignal
+		const refetch = client.fetchQuery({
+			...page,
+			staleTime: 0,
+			queryFn: (ctx) => {
+				signal = ctx.signal
+				return request
+			},
+		})
+		const reset = {
+			...live,
+			events: [],
+			attempts: [],
+			...(change === 'mask'
+				? { outputRevision: 1 }
+				: { canViewWorkflow: false }),
+		}
+		expect(
+			applyBuildFrame(client, page.queryKey, true, {
+				type: 'detail',
+				data: reset,
+			}),
+		).toBe(true)
+		expect(signal.aborted).toBe(true)
+		release(live)
+		await refetch
+		expect(client.getQueryData(page.queryKey)).toEqual(reset)
+		expect(
+			applyBuildFrame(client, page.queryKey, true, {
+				type: 'detail',
+				data: live,
+			}),
+		).toBe(false)
+		expect(client.getQueryData(page.queryKey)).toEqual(reset)
+		// No delta can relabel the pre-mask transcript with a newer revision.
+		expect(
+			mergeBuildUpdate(live, { type: 'detail', after: 1, data: reset }, true),
+		).toBe(live)
+		client.clear()
+	},
+)
 
 test('live output stays in arrival order and matches terminal logs by attempt and occurrence', () => {
 	const duplicate = {

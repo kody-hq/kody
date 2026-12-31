@@ -1,5 +1,8 @@
 import { env } from 'cloudflare:workers'
+import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
+import type { RunLog } from '#worker/run-records/run-log-do.ts'
+import { runLogDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import {
 	runLogRpc,
@@ -11,6 +14,8 @@ import { ensureSavedPackagesTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { listCheckableRepositories } from '#worker/package-registry/repo.ts'
 import { buildFeedResponse, type BuildUpdate } from './build-feed.ts'
 import { createPublishBuild } from '#worker/publish-offload/store.ts'
+import { publishBuilderVersion } from '#worker/publish-offload/types.ts'
+import { ensurePublishBuildsTestSchema } from '#worker/test-support/publish-builds-test-schema.ts'
 import { handlePublishBuildRoute } from '#worker/publish-offload/http.ts'
 import { buildScope } from './builds.ts'
 import { buildConsoleReporter } from '#worker/run-records/build-progress.ts'
@@ -559,15 +564,137 @@ test('revoking earlier console output refreshes open and reconnecting readers wi
 	)
 })
 
+test.each(['publish', 'expiry', 'alarm', 'other owner'])(
+	'a missed CLI seal is checked against its owner and manifest on recovery (%s)',
+	async (recovery) => {
+		await ensurePublishBuildsTestSchema()
+		const userId = sessionRequestContext(crypto.randomUUID()).org.id
+		const rpc = runLogRpc({ env, userId })
+		const target = {
+			packageId: 'pkg',
+			sourceId: 'src',
+			commit: 'f'.repeat(40),
+			origin: 'cli' as const,
+		}
+		const {
+			buildId: id,
+			ticket,
+			expiresAt,
+		} = await createPublishBuild({
+			...target,
+			db: env.APP_DB,
+			ownerUserId: userId,
+			orgId: userId,
+			requesterUserId: 'actor',
+		})
+		await rpc.updateBuildUpload({
+			...target,
+			type: 'start',
+			id,
+			repo: 'demo',
+			gitRef: 'refs/heads/main',
+			expiresAt,
+		})
+		// Only the notification binding is down. D1 and the manifest store
+		// are live, so the builder must still get a successful response.
+		const url = new URL(
+			'https://api.kody.test/v1/publish-builds/' + id + '/seal',
+		)
+		const response = await handlePublishBuildRoute({
+			url,
+			env: { ...env, RUN_LOG: undefined } as unknown as Env,
+			request: new Request(url, {
+				method: 'POST',
+				headers: {
+					authorization: 'Bearer ' + ticket,
+					'content-type': 'application/json',
+				},
+				body: JSON.stringify({
+					builderVersion: publishBuilderVersion,
+					commit: target.commit,
+					files: [],
+					targets: [],
+				}),
+			}),
+		})
+		expect(response.status).toBe(200)
+		const input = { id, owner: userId, includeAttempts: true }
+		const workflowId = 'dynwf-repair'
+		expect((await rpc.readBuildSnapshot(input))?.run.active).toBe(true)
+		if (recovery === 'publish') {
+			await rpc.upsertWorkflowProjection({
+				id: workflowId,
+				sourceType: 'inline',
+				bindingName: 'DYNAMIC_CALLABLE_WORKFLOWS',
+				workflowName: 'packagePublishExternalPush',
+				idempotencyKey: userId + ':packagePublishExternalPush:v3:demo',
+				runAt: new Date().toISOString(),
+				isPackageBuild: true,
+				status: 'running',
+				packageId: target.packageId,
+				sourceId: target.sourceId,
+				enqueuedCommit: target.commit,
+			})
+			expect(
+				await rpc.updateBuildUpload({ type: 'published', id, workflowId }),
+			).toBe(true)
+		} else {
+			if (recovery === 'other owner') {
+				await env.APP_DB.prepare(
+					'UPDATE publish_builds SET owner_user_id = ? WHERE id = ?',
+				)
+					.bind(crypto.randomUUID(), id)
+					.run()
+			}
+			const logs = env.RUN_LOG as DurableObjectNamespace<RunLog>
+			await runInDurableObject(
+				logs.get(logs.idFromName(runLogDurableObjectName(userId))),
+				async (instance: RunLog, state) => {
+					const sql = state.storage.sql
+					sql.exec(
+						'UPDATE build_uploads SET expires_at = ? WHERE id = ?',
+						new Date(Date.now() - 1000).toISOString(),
+						id,
+					)
+					if (recovery === 'alarm') {
+						await instance.alarm()
+						expect(
+							sql
+								.exec('SELECT status FROM build_uploads WHERE id = ?', id)
+								.one().status,
+						).toBe('complete')
+					}
+				},
+			)
+		}
+		const snapshot = await rpc.readBuildSnapshot(input)
+		if (recovery === 'other owner') {
+			expect(snapshot?.run.state).toBe('failed')
+			expect(snapshot?.events.map((event) => event.phase)).toEqual([
+				'local_build',
+				'upload_failed',
+			])
+			return
+		}
+		expect(snapshot?.run).toMatchObject({
+			active: false,
+			state: 'passed',
+			error: null,
+		})
+		if (recovery === 'publish') expect(snapshot?.related?.id).toBe(workflowId)
+		await rpc.updateBuildUpload({ type: 'sealed', id })
+		expect(
+			(await rpc.readBuildSnapshot(input))?.events.map((event) => event.phase),
+		).toEqual(['local_build', 'upload_sealed'])
+	},
+)
+
 test('a local builder sends only to its own ticket, replays once and links to the verified publish', async () => {
 	const request = sessionRequestContext(crypto.randomUUID())
 	const userId = request.org.id
 	const rpc = runLogRpc({ env, userId })
 	await ensureSavedPackagesTestSchema(env.APP_DB)
-	await env.APP_DB.prepare(`CREATE TABLE IF NOT EXISTS publish_builds (
-		id TEXT PRIMARY KEY, package_id TEXT, source_id TEXT, owner_user_id TEXT, requester_user_id TEXT,
-		org_id TEXT, commit_sha TEXT, origin TEXT, context_id TEXT, context_name TEXT, ticket_sha256 TEXT,
-		status TEXT, created_at TEXT, updated_at TEXT, expires_at TEXT)`).run()
+	await ensurePublishBuildsTestSchema()
 	const commit = 'd'.repeat(40)
 	const packageId = 'shop'
 	const sourceId = 'shop-source'

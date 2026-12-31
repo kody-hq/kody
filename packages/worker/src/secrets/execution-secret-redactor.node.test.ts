@@ -54,6 +54,22 @@ test('secretValueForms tracks the exact, URL-encoded, and base64 forms', () => {
 	expect(secretValueForms('')).toEqual([])
 })
 
+test('malformed UTF-16 keeps the original secret and its UTF-8 forms without splitting valid pairs', () => {
+	const raw = 'key-\uD800-🔑-\uDC00'
+	const unicode = 'key-\uFFFD-🔑-\uFFFD'
+	const redactor = createExecutionSecretRedactor()
+	trackSecretValueForms(redactor.track, raw)
+	const forms = [
+		raw,
+		unicode,
+		encodeURIComponent(unicode),
+		Buffer.from(raw).toString('base64'),
+	]
+	expect(secretValueForms(raw)).toEqual(forms)
+	for (const form of forms)
+		expect(redactor.redactLogMessage(form)).toBe('[REDACTED SECRET]')
+})
+
 test('a short secret is redacted from run output only where it stands alone', () => {
 	const redactor = createExecutionSecretRedactor()
 	redactor.track('4821')

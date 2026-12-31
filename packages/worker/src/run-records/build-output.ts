@@ -10,7 +10,7 @@ export type CheckBatch = {
 }
 
 /** Set by the host, never inferred from a console prefix or a daemon frame. */
-export type BuildOutput = {
+type BuildOutput = {
 	source: 'executor' | 'builder' | 'artifact' | 'check'
 	level: RunLogLevel
 	message: string
@@ -31,7 +31,7 @@ export type BuildEvent = {
 
 export type BuildOutputBatch = {
 	id: string
-	entries: Array<StoredBuildOutput>
+	entries: Array<StoredBuildOutput & { checkDeliveryId?: string }>
 	offset?: number
 	contextRunId?: string
 	upload?: BuildUploadProgress

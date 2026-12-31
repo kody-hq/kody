@@ -362,8 +362,10 @@ dispatch. A user-defined workflow with the same name gets no build marker. Each
 progress update records a sequenced phase, time and message in `build_events`.
 Explicit local and context builds start before publish. Their `build_uploads`
 rows follow the same 90-day retention as completed workflows. A successful
-upload links to the publish for that package, source and commit. Deleting either
-kind of build cascades to its own events.
+upload links to the publish for that package, source and commit. If the seal
+notification went missing, RunLog checks the upload in D1 before linking the
+publish or recording an expiry. If D1 is unavailable, the alarm retries.
+Deleting either kind of build removes its events.
 
 A scoped HTTP response streams newline-delimited JSON. The browser holds one
 subscription per visible page, resumes after its last sequence and renews access
@@ -372,7 +374,9 @@ so quiet builds don't need a separate connection per row. An idle read returns
 after eight seconds. The server ends the stream after 64 frames or when a read
 crosses the 20-second authorization window. The client drops the connection when
 the browser goes offline. A 35-second timeout covers a connection that stops
-responding without closing.
+responding without closing. When a page read changes log access, the browser
+closes the old stream and rejects any remaining frames from it. A permission or
+redaction reset also cancels pending detail reads before replacing the log.
 
 The sandbox forwards console batches through a host callback. Artifact workers
 and compiler batches report their results as they finish. The CLI can write
@@ -383,8 +387,11 @@ workflow that receives the lines. A log delivery failure cannot fail a publish.
 
 RunLog commits each context's line offset in `build_context_cursors` in the same
 transaction as the output. Replaying an overlapping batch after a lost reply
-only adds the missing lines. The session saves the run result before
-acknowledging it, even when a log write is still in flight.
+only adds the missing lines up to the journal limit. The session saves a
+committed run's result before acknowledging it, even while logs are in flight.
+Each check attempt assigns its results unique IDs. RunLog saves those IDs in
+`build_check_deliveries` alongside the output so a retry can send a result again
+without duplicating it. Deleting the workflow removes the IDs.
 
 Each executor keeps a bounded copy of its own live output. If it registers a
 secret that it already printed, it sends RunLog the affected line IDs before

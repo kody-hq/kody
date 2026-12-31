@@ -334,6 +334,8 @@ async function runPublishBuildRoute(input: {
 		})
 		// Context builders flush their last signed frame after the seal.
 		// Their host closes the record on completion of the dispatch.
+		// A failed notification cannot undo a successful seal. RunLog checks
+		// D1 for missed seals when the publish arrives or the ticket expires.
 		if (
 			(row.origin === 'cli' || row.origin === 'provider') &&
 			result instanceof Response &&

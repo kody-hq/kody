@@ -6,6 +6,9 @@ import {
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { RunLog, runLogSchemaVersion } from './run-log-do.ts'
+import { buildCheckReporter } from './build-progress.ts'
+import { ensurePublishBuildsTestSchema } from '#worker/test-support/publish-builds-test-schema.ts'
+import type { BuildOutputBatch } from './build-output.ts'
 import { seedRunLogMeta } from './run-log-meta-test-seed.ts'
 import {
 	beginRunRecord,
@@ -66,6 +69,17 @@ const legacyRunsColumnsDdl = `
 	duration_ms INTEGER, error_name TEXT, error_message TEXT,
 	metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL`
+const v13WorkflowColumns = `
+	id TEXT PRIMARY KEY NOT NULL,
+	binding_name TEXT NOT NULL,
+	source_type TEXT NOT NULL CHECK (source_type IN ('package', 'inline')),
+	package_id TEXT, kody_id TEXT, source_id TEXT,
+	workflow_name TEXT NOT NULL, export_name TEXT,
+	idempotency_key TEXT NOT NULL, run_at TEXT NOT NULL,
+	plan_date TEXT, status TEXT, created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL, completed_at TEXT, last_error TEXT`
+const v18WorkflowColumns =
+	v13WorkflowColumns + ', enqueued_commit TEXT, source_revision TEXT'
 
 function uniqueUserId(label: string): OwnerId {
 	return ownerIdFromStored(`runlog-dedicated-${label}-${crypto.randomUUID()}`)
@@ -1641,24 +1655,7 @@ test('warm schema v13 workflow projections gain insert-only source revision colu
 		13,
 		(state) => {
 			state.storage.sql.exec(`
-				CREATE TABLE workflow_projections (
-					id TEXT PRIMARY KEY NOT NULL,
-					binding_name TEXT NOT NULL,
-					source_type TEXT NOT NULL CHECK (source_type IN ('package', 'inline')),
-					package_id TEXT,
-					kody_id TEXT,
-					source_id TEXT,
-					workflow_name TEXT NOT NULL,
-					export_name TEXT,
-					idempotency_key TEXT NOT NULL,
-					run_at TEXT NOT NULL,
-					plan_date TEXT,
-					status TEXT,
-					created_at TEXT NOT NULL,
-					updated_at TEXT NOT NULL,
-					completed_at TEXT,
-					last_error TEXT
-				)
+				CREATE TABLE workflow_projections (${v13WorkflowColumns})
 			`)
 			state.storage.sql.exec(
 				`INSERT INTO workflow_projections (
@@ -1762,26 +1759,7 @@ test('warm schema v18 publish workflow projections backfill package and commit f
 		18,
 		(state) => {
 			state.storage.sql.exec(`
-				CREATE TABLE workflow_projections (
-					id TEXT PRIMARY KEY NOT NULL,
-					binding_name TEXT NOT NULL,
-					source_type TEXT NOT NULL CHECK (source_type IN ('package', 'inline')),
-					package_id TEXT,
-					kody_id TEXT,
-					source_id TEXT,
-					workflow_name TEXT NOT NULL,
-					export_name TEXT,
-					idempotency_key TEXT NOT NULL,
-					run_at TEXT NOT NULL,
-					plan_date TEXT,
-					status TEXT,
-					created_at TEXT NOT NULL,
-					updated_at TEXT NOT NULL,
-					completed_at TEXT,
-					last_error TEXT,
-					enqueued_commit TEXT,
-					source_revision TEXT
-				)
+				CREATE TABLE workflow_projections (${v18WorkflowColumns})
 			`)
 			for (const [id, workflowName, key, packageId] of rows) {
 				state.storage.sql.exec(
@@ -2176,6 +2154,7 @@ test('build events page separately on export and expire with their workflow', as
 })
 
 test('builder output is bounded, expires independently and never changes the cursor of a public event', async () => {
+	await ensurePublishBuildsTestSchema()
 	const userId = uniqueUserId('build-output')
 	const rpc = runLogRpc({ env, userId })
 	const id = 'pb_00112233445566778899aabb'
@@ -2350,39 +2329,162 @@ test('a context replay resumes at the committed line even when frames overlap or
 	}
 })
 
-test('adding pre-publish builds preserves workflow cursors and existing live events on upgrade', async () => {
-	const owner = uniqueUserId('build-upgrade')
-	const id = 'build-upgrade'
+test('a lost reply only records a check once, even when the summary regroups results', async () => {
+	const owner = uniqueUserId('check-delivery')
+	const id = 'dynwf-retry-checks'
 	await upsertWorkflow(owner, id, {
 		workflowName: 'packageCheck',
 		isPackageBuild: true,
 		status: 'running',
 	})
 	const rpc = runLogRpc({ env, userId: owner })
-	await rpc.appendBuildOutput({
+	let deliveries = 0
+	const receiver = {
+		async appendBuildOutput(batch: BuildOutputBatch) {
+			const result = await rpc.appendBuildOutput(batch)
+			if (++deliveries === 1) throw new Error('Response lost after commit')
+			return result
+		},
+	}
+	const report = buildCheckReporter(
+		{
+			...env,
+			RUN_LOG: {
+				idFromName: () => ({}),
+				get: () => receiver,
+			} as unknown as Env['RUN_LOG'],
+		},
+		owner,
+		{ id },
+	)
+	const lint = { kind: 'lint', ok: true, message: 'Lint passed' }
+	const bundle = { kind: 'bundle', ok: true, message: 'Bundle passed' }
+	await report.results([lint])
+	await report.results([bundle, lint])
+	await report.results([lint, bundle])
+	expect(deliveries).toBe(2)
+	// Identical text from a real retry belongs to the new attempt.
+	const retry = buildCheckReporter(env, owner, { id })
+	await retry.results([lint])
+	await retry.results([{ ...lint, message: 'More complete diagnostics' }])
+	const snapshot = await rpc.readBuildSnapshot({
 		id,
-		entries: [{ source: 'check', level: 'info', message: 'Existing line' }],
+		owner,
+		includeAttempts: true,
 	})
-	const input = { owner, id, includeAttempts: true }
-	const before = await rpc.readBuildSnapshot(input)
-	await runInDurableObject(
-		runLogStub(owner),
-		async (instance: RunLog, state) => {
-			const sql = state.storage.sql
-			sql.exec(
-				"UPDATE run_log_meta SET value = 33 WHERE key = 'schema_version'",
-			)
-			const prototype = Object.getPrototypeOf(instance) as {
-				initializeSchema: () => void
+	expect(
+		snapshot?.events.flatMap(
+			(e) => e.output?.map((line) => line.message) ?? [],
+		),
+	).toEqual([
+		'Lint passed',
+		'Bundle passed',
+		'Lint passed',
+		'More complete diagnostics',
+	])
+	expect(JSON.stringify(snapshot)).not.toContain('checkDeliveryId')
+})
+
+test('upgrading v30 keeps historical checks and separates matching user workflow names', async () => {
+	const owner = uniqueUserId('build-history-v30')
+	const at = new Date().toISOString()
+	const progress = JSON.stringify({
+		phase: 'checks_passed',
+		checkRepo: 'demo',
+		message: 'Checks passed.',
+	})
+	await upgradeFromLegacySchema(
+		owner,
+		30,
+		({ storage: { sql } }) => {
+			sql.exec(`CREATE TABLE workflow_projections (
+				${v18WorkflowColumns}, progress_json TEXT, retry_hint TEXT
+			)`)
+			for (const [id, key] of [
+				['built-in', owner + ':packageCheck:v1:demo'],
+				['user', 'custom-key'],
+			] as const) {
+				sql.exec(
+					`INSERT INTO workflow_projections (
+					id, binding_name, source_type, workflow_name, idempotency_key, run_at,
+					status, created_at, updated_at, completed_at, progress_json
+				) VALUES (?, ?, 'inline', 'packageCheck', ?, ?, 'complete', ?, ?, ?, ?)`,
+					id,
+					dynamicBinding,
+					key,
+					at,
+					at,
+					at,
+					at,
+					progress,
+				)
 			}
-			prototype.initializeSchema.call(instance)
-			expect(schemaVersion(state)).toBe(runLogSchemaVersion)
+		},
+		(state) => {
+			expect(columnNames(state, 'workflow_projections')).toContain(
+				'is_package_build',
+			)
+			expect(columnNames(state, 'build_check_deliveries')).toContain(
+				'delivery_id',
+			)
 		},
 	)
-	const after = await rpc.readBuildSnapshot(input)
-	expect(after?.events).toEqual(before?.events)
-	expect(after?.events[0]?.output?.[0]?.message).toBe('Existing line')
+	const rpc = runLogRpc({ env, userId: owner })
+	const read = (id: string) =>
+		rpc.readBuildSnapshot({ owner, id, includeAttempts: true })
+	expect((await read('built-in'))?.run).toMatchObject({
+		state: 'passed',
+		repo: 'demo',
+		ended: at,
+	})
+	expect(await read('user')).toBeNull()
+	expect(await rpc.getWorkflowProjection({ id: 'user' })).toMatchObject({
+		idempotencyKey: 'custom-key',
+		status: 'complete',
+	})
 })
+
+test.each([33, 36])(
+	'upgrading build history from v%i preserves workflow cursors and accepts check receipts',
+	async (version) => {
+		const owner = uniqueUserId('build-upgrade')
+		const id = 'build-upgrade'
+		await upsertWorkflow(owner, id, {
+			workflowName: 'packageCheck',
+			isPackageBuild: true,
+			status: 'running',
+		})
+		const rpc = runLogRpc({ env, userId: owner })
+		await rpc.appendBuildOutput({
+			id,
+			entries: [{ source: 'check', level: 'info', message: 'Existing line' }],
+		})
+		const input = { owner, id, includeAttempts: true }
+		const before = await rpc.readBuildSnapshot(input)
+		await runInDurableObject(
+			runLogStub(owner),
+			async (instance: RunLog, state) => {
+				const sql = state.storage.sql
+				sql.exec('DROP TABLE build_check_deliveries')
+				sql.exec(
+					"UPDATE run_log_meta SET value = ? WHERE key = 'schema_version'",
+					version,
+				)
+				const prototype = Object.getPrototypeOf(instance) as {
+					initializeSchema: () => void
+				}
+				prototype.initializeSchema.call(instance)
+				expect(schemaVersion(state)).toBe(runLogSchemaVersion)
+				expect(
+					sql.exec('SELECT * FROM build_check_deliveries').toArray(),
+				).toEqual([])
+			},
+		)
+		const after = await rpc.readBuildSnapshot(input)
+		expect(after?.events).toEqual(before?.events)
+		expect(after?.events[0]?.output?.[0]?.message).toBe('Existing line')
+	},
+)
 
 test('a provider ticket follows only its assigned publish and wakes the waiter on seal', async () => {
 	const owner = uniqueUserId('provider')

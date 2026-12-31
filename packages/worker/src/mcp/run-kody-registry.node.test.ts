@@ -124,20 +124,28 @@ function registryWith(capability: {
 	} as unknown as CapabilityRegistry
 }
 
-const secretSetRegistry = () =>
+const secretSetRegistry = (
+	name = 'secretSet',
+	handler: Parameters<typeof registryWith>[0]['handler'] = async (args) => ({
+		name: args.name,
+	}),
+) =>
 	registryWith({
-		name: 'secretSet',
+		name,
 		domain: 'secrets',
 		description: 'Store a secret.',
 		readOnly: false,
 		idempotent: false,
-		inputSchema: {
-			type: 'object',
-			properties: { name: { type: 'string' }, value: { type: 'string' } },
-			required: ['name', 'value'],
-		},
+		inputSchema:
+			name === 'secretSetMany'
+				? { type: 'object', required: ['secrets'] }
+				: {
+						type: 'object',
+						properties: { name: { type: 'string' }, value: { type: 'string' } },
+						required: ['name', 'value'],
+					},
 		outputSchema: { type: 'object', properties: { name: { type: 'string' } } },
-		handler: async (args) => ({ name: args.name }),
+		handler,
 	})
 
 const meCaller = () =>
@@ -776,6 +784,30 @@ export default async function run() {
 })
 
 test.each(['secretSet', 'secretSetMany'])(
+	'%s accepts a lone surrogate without a console observer',
+	async (name) => {
+		silenceIncidentalRuntimeWarnings()
+		const entry = { name: 'example', value: '\uD800' }
+		const args = name === 'secretSet' ? entry : { secrets: [entry] }
+		const handler = vi.fn(async () => ({}))
+		const capabilityRegistry = secretSetRegistry(name, handler)
+		mockExecutor(async (providers) => {
+			await requireFn(providers[0]!.fns, name)(args)
+			return { result: null, logs: [entry.value] }
+		})
+		const result = await runModuleWithRegistry(
+			{} as Env,
+			meCaller(),
+			'export default () => null',
+			undefined,
+			{ capabilityRegistry },
+		)
+		expect(handler).toHaveBeenCalledWith(args, expect.anything())
+		expect(result.logs).toEqual(['[REDACTED SECRET]'])
+	},
+)
+
+test.each(['secretSet', 'secretSetMany'])(
 	'%s retracts the original and encoded forms from earlier console output before storing a secret',
 	async (name) => {
 		silenceIncidentalRuntimeWarnings()
@@ -797,18 +829,7 @@ test.each(['secretSet', 'secretSetMany'])(
 			expect(seen).toEqual(redacted)
 			return {}
 		})
-		const capability = secretSetRegistry().capabilityMap.secretSet!
-		const registry = registryWith({
-			...capability,
-			name,
-			handler,
-			domain: 'secrets',
-			description: 'Write credentials',
-			readOnly: false,
-			idempotent: false,
-			inputSchema: {},
-			outputSchema: {},
-		})
+		const registry = secretSetRegistry(name, handler)
 		const executor = mockExecutor(async (providers) => {
 			const print = executor.calls[0]!.input.onConsole!
 			await print(forms)

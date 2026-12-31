@@ -1,4 +1,8 @@
-import { onlineManager, useQuery } from '@tanstack/react-query'
+import {
+	onlineManager,
+	useQuery,
+	type QueryClient,
+} from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 import type { BuildFilters } from '#universal/builds.ts'
 import { watchBuilds } from '#start/server/builds'
@@ -43,22 +47,28 @@ export async function* buildUpdates(
 	}
 }
 
+type DetailFrame = Extract<BuildUpdate, { type: 'detail' }>
+
 export function mergeBuildUpdate(
 	previous: BuildDetail | undefined,
-	{ after, data }: Extract<BuildUpdate, { type: 'detail' }>,
+	{ after, data }: DetailFrame,
+	openedWithOutput: boolean,
 ): BuildDetail | undefined {
-	// On a permission change the server replays from zero. Never carry
-	// privileged lines over to a reader who has lost job:read.
-	if (
-		previous?.canViewWorkflow &&
-		data.canViewWorkflow &&
-		(previous.outputRevision ?? 0) > (data.outputRevision ?? 0)
-	)
-		return previous
-	if (after == null) return data
+	// Only a subscription opened against the current permission can replace
+	// a snapshot. Even a full replay may have come from a revoked connection.
 	if (
 		!previous ||
 		previous.run.id !== data.run.id ||
+		previous.canViewWorkflow !== openedWithOutput
+	)
+		return previous
+	const revision = previous.outputRevision ?? 0
+	const next = data.outputRevision ?? 0
+	if (previous.canViewWorkflow && data.canViewWorkflow && next < revision)
+		return previous
+	if (after == null) return data
+	if (
+		next !== revision ||
 		(!previous.run.active && !previous.awaitingPublish) ||
 		previous.canViewWorkflow !== data.canViewWorkflow
 	)
@@ -72,7 +82,34 @@ export function mergeBuildUpdate(
 	}
 }
 
-type Target = { orgSlug: string } & ({ id: string } | { filters: BuildFilters })
+// The page query and the stream have independent requests. Cancel an older
+// read before publishing a full permission or redaction reset to the cache.
+export function applyBuildFrame(
+	client: QueryClient,
+	queryKey: ReturnType<typeof buildDetailQuery>['queryKey'],
+	openedWithOutput: boolean,
+	frame: DetailFrame,
+) {
+	const previous = client.getQueryData(queryKey)
+	const merged = mergeBuildUpdate(previous, frame, openedWithOutput)
+	if (!merged || !previous || merged === previous) return false
+	if (
+		frame.after == null &&
+		(merged.canViewWorkflow !== previous.canViewWorkflow ||
+			merged.outputRevision !== previous.outputRevision)
+	) {
+		// Query cancels the retryer synchronously, including for transports
+		// that ignore the abort signal. Revert before setting the new data.
+		void client.cancelQueries({ queryKey, exact: true })
+	}
+	client.setQueryData(queryKey, merged)
+	return true
+}
+
+type Target = { orgSlug: string } & (
+	| { id: string; withOutput: boolean }
+	| { filters: BuildFilters }
+)
 
 // Keep the subscription separate from the page read. Router refreshes and
 // navigation must never wait for the next line of a quiet build.
@@ -89,8 +126,8 @@ export function useBuildStream(
 		() => true,
 	)
 	const stream = useQuery({
-		// Switching keys aborts an old, half-open request immediately. A
-		// reconnect resumes from the last event in the page cache.
+		// The key includes log access. A page read that changes permissions
+		// aborts the old subscription even if the stream is quiet.
 		queryKey: ['build-stream', actorKey, target, online],
 		meta: { actorKey },
 		gcTime: 0,
@@ -112,7 +149,8 @@ export function useBuildStream(
 			const history = client.getQueryData(list.queryKey)
 			if (
 				'id' in target
-					? !(current?.run.active || current?.awaitingPublish)
+					? !(current?.run.active || current?.awaitingPublish) ||
+						current.canViewWorkflow !== target.withOutput
 					: !history
 			)
 				return false
@@ -125,7 +163,7 @@ export function useBuildStream(
 									orgSlug,
 									id: target.id,
 									after: current!.events.at(-1)?.seq ?? 0,
-									withOutput: current!.canViewWorkflow,
+									withOutput: target.withOutput,
 									outputRevision: current!.outputRevision,
 								}
 							: {
@@ -146,13 +184,20 @@ export function useBuildStream(
 						'id' in target &&
 						update.data.run.id === target.id
 					) {
-						client.setQueryData(detail.queryKey, (old) =>
-							mergeBuildUpdate(old, update),
+						if (
+							!applyBuildFrame(
+								client,
+								detail.queryKey,
+								target.withOutput,
+								update,
+							)
 						)
+							return false
 						if (!update.data.run.active && !update.data.awaitingPublish)
 							void client.invalidateQueries({
 								queryKey: ['page', actorKey, 'listBuilds', { orgSlug }],
 							})
+						if (update.data.canViewWorkflow !== target.withOutput) return true
 					} else if (update.type === 'history' && 'filters' in target) {
 						client.setQueryData(list.queryKey, (old) =>
 							old && old.asOf > update.data.asOf ? old : update.data,

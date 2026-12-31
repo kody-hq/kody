@@ -53,7 +53,11 @@ export function BuildPage({ actorKey, orgSlug, id, view }: PageProps) {
 	const options = buildDetailQuery(actorKey, { orgSlug, id })
 	const query = usePageQuery({ ...options, retry: 1 })
 	const watching = query.data.run.active || !!query.data.awaitingPublish
-	const stream = useBuildStream(actorKey, { orgSlug, id }, watching)
+	const stream = useBuildStream(
+		actorKey,
+		{ orgSlug, id, withOutput: query.data.canViewWorkflow },
+		watching,
+	)
 	const [confirm, setConfirm] = useState(false)
 	const cancel = useMutation({
 		mutationFn: () => cancelBuild({ data: { orgSlug, id } }),

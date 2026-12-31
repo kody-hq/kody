@@ -1,3 +1,7 @@
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import type { PublishBuildRow } from '#worker/publish-offload/store.ts'
+
 /** Explicit CLI/context builders start before dispatching the publish.
  * Only the owning workspace's run log receives this ticket-free projection. */
 export type BuildUploadChange =
@@ -83,6 +87,13 @@ export function initializeBuildHistory(
 		console_key TEXT NOT NULL,
 		PRIMARY KEY(workflow_id, console_key)
 	)`)
+	// A transport failure can hide a successful commit. Keep only opaque
+	// delivery IDs, never diagnostics, in this index of accepted results.
+	sql.exec(`CREATE TABLE IF NOT EXISTS build_check_deliveries (
+		workflow_id TEXT NOT NULL REFERENCES workflow_projections(id) ON DELETE CASCADE,
+		delivery_id TEXT NOT NULL,
+		PRIMARY KEY(workflow_id, delivery_id)
+	) WITHOUT ROWID`)
 	// Older event journals had only the workflow foreign key. Preserve
 	// their cursors, including line links issued before live output existed.
 	const migrate =
@@ -127,12 +138,92 @@ export function initializeBuildHistory(
 	)
 }
 
+type UploadResolution = {
+	type: 'sealed' | 'expired'
+	id: string
+	ended: string
+}
+
+// Check the authoritative upload only when an open record is about to expire
+// or a verified publish arrived before its seal notification. Ordinary log
+// reads and successful seal notifications never need a shared database read.
+export async function resolvePendingUploads(
+	sql: SqlStorage,
+	db: D1Database,
+	owns: (owner: string) => boolean,
+	publishingId?: string,
+): Promise<Array<UploadResolution>> {
+	const pending = sql
+		.exec<{
+			id: string
+			package_id: string
+			source_id: string
+			enqueued_commit: string
+			origin: string
+			created_at: string
+			ended: string
+		}>(
+			`SELECT id, package_id, source_id, enqueued_commit, origin, created_at,
+			max(expires_at, created_at) AS ended FROM build_uploads
+			WHERE completed_at IS NULL AND ${publishingId ? 'id = ?' : 'expires_at <= ?'}
+			ORDER BY expires_at LIMIT 64`,
+			publishingId ?? new Date().toISOString(),
+		)
+		.toArray()
+	if (!pending.length) return []
+	type Seal = Pick<
+		PublishBuildRow,
+		| 'id'
+		| 'package_id'
+		| 'source_id'
+		| 'owner_user_id'
+		| 'origin'
+		| 'commit_sha'
+		| 'updated_at'
+	>
+	const sealed = await withDeadline(
+		{ label: 'publish_builds.reconcile_seals', timeoutMs: 1500 },
+		() =>
+			db
+				.prepare(`SELECT id, package_id, source_id, owner_user_id, origin, commit_sha, updated_at
+				FROM publish_builds WHERE id IN (SELECT value FROM json_each(?))
+				AND (status = 'committed' OR (status IN ('sealed','rejected') AND length(document_sha256) > 0))`)
+				.bind(JSON.stringify(pending.map((row) => row.id)))
+				.all<Seal>(),
+	).catch((error: unknown) => {
+		// Do not infer failure from an unavailable database. The pending row
+		// keeps its retention alarm and will be checked again.
+		reportHandledError('publish-build-reconcile', error)
+		return null
+	})
+	if (!sealed) return []
+	const byId = new Map(sealed.results.map((row) => [row.id, row]))
+	const changes: Array<UploadResolution> = []
+	for (const upload of pending) {
+		const { id, ended } = upload
+		const row = byId.get(id)
+		if (
+			row &&
+			owns(row.owner_user_id) &&
+			row.package_id === upload.package_id &&
+			row.source_id === upload.source_id &&
+			row.origin === upload.origin &&
+			row.commit_sha === upload.enqueued_commit
+		) {
+			const at =
+				row.updated_at < upload.created_at ? upload.created_at : row.updated_at
+			changes.push({ type: 'sealed', id, ended: at > ended ? ended : at })
+		} else if (!publishingId) changes.push({ type: 'expired', id, ended })
+	}
+	return changes
+}
+
 export function recordBuildUpload(
 	sql: SqlStorage,
-	change: BuildUploadChange | { type: 'expired'; id: string; ended: string },
+	change: BuildUploadChange | UploadResolution,
 ) {
 	// A late alarm should not add its own delay to the builder's duration.
-	const at = change.type === 'expired' ? change.ended : new Date().toISOString()
+	const at = 'ended' in change ? change.ended : new Date().toISOString()
 	const { id } = change
 	if (change.type === 'provider') {
 		return (

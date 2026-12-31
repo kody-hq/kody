@@ -12,7 +12,7 @@ import {
 import {
 	buildOutputBatchSize,
 	buildOutputBudget,
-	type BuildOutput,
+	type BuildOutputBatch,
 	type CheckBatch,
 	type ConsoleObserver,
 	type StoredBuildOutput,
@@ -70,7 +70,7 @@ async function reportBuildOutput(
 	env: Env,
 	userId: OwnerId,
 	id: string,
-	entries: Array<StoredBuildOutput>,
+	entries: BuildOutputBatch['entries'],
 	offset?: number,
 	upload?: BuildUploadProgress,
 	contextRunId?: string,
@@ -243,7 +243,10 @@ export function buildCheckReporter(
 	build: BuildCheckContext,
 ) {
 	const { id, ...context } = build
-	const reported = new Map<string, string>()
+	// One reporter belongs to one check attempt. Keep a delivery ID until
+	// RunLog acknowledges the diagnostic, even if the summary regroups it.
+	// A new attempt gets new IDs for identical diagnostics.
+	const deliveries = new Map<string, string | null>()
 	const targets: ArtifactChunkObserver = async (chunk, outcome) => {
 		// Retain the target and executor message, never KV keys, staged
 		// bundles, dependency credentials or an internal exception.
@@ -301,21 +304,25 @@ export function buildCheckReporter(
 		) {
 			// Checks also return their ordered summary on early exit. Keep only
 			// newly finished checks or a more complete final diagnostic.
-			const pending = new Map<string, string>()
-			const entries: Array<BuildOutput> = []
+			const pending = new Set<string>()
+			const entries: BuildOutputBatch['entries'] = []
 			for (const { kind, message, ok } of results) {
-				const key = String(ok) + message
-				if ((pending.get(kind) ?? reported.get(kind)) === key) continue
-				pending.set(kind, key)
+				const key = JSON.stringify([kind, ok, message])
+				const existing = deliveries.get(key)
+				if (existing === null || pending.has(key)) continue
+				const checkDeliveryId = existing ?? crypto.randomUUID()
+				deliveries.set(key, checkDeliveryId)
+				pending.add(key)
 				entries.push({
 					source: 'check',
+					checkDeliveryId,
 					check: { kind, ok },
 					level: ok ? 'info' : 'error',
 					message,
 				})
 			}
 			if (await reportBuildOutput(env, userId, id, entries)) {
-				for (const [kind, key] of pending) reported.set(kind, key)
+				for (const key of pending) deliveries.set(key, null)
 			}
 		},
 		artifacts(done: number, total: number) {

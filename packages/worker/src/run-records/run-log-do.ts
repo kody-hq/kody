@@ -2,8 +2,11 @@ import {
 	initializeBuildHistory,
 	recordBuildUpload,
 	relatedBuild,
+	resolvePendingUploads,
 	type BuildUploadChange,
 } from './build-uploads.ts'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { runLogDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { isUploadBuild } from '#universal/builds.ts'
 import {
 	buildOutputBatchSize,
@@ -213,7 +216,7 @@ const metaRunDayCountsSinceKey = 'run_day_counts_since'
 /** YYYYMMDD coverage floor for warm v27→v28 durable execution counts. Fresh DOs omit this. */
 const metaExecutionCountsSinceKey = 'execution_counts_since'
 /** Bump when initializeSchema's DDL set changes; warm objects skip DDL. */
-export const runLogSchemaVersion = 36
+export const runLogSchemaVersion = 37
 
 function utcDayToMetaInt(day: string): number {
 	return Number(day.replaceAll('-', ''))
@@ -2978,7 +2981,6 @@ class RunLogBase extends DurableObject<Env> {
 	 */
 	private pruneWorkflowProjectionsForRetention() {
 		this.pruneStaleCreatingWorkflowProjections()
-		this.expireBuildUploads()
 		const cutoff = new Date(
 			Date.now() - workflowProjectionRetentionMs,
 		).toISOString()
@@ -3077,6 +3079,7 @@ class RunLogBase extends DurableObject<Env> {
 
 	async alarm(): Promise<void> {
 		this.lastRetentionPassAtMs = Date.now()
+		await this.reconcileBuildUploads()
 		const { runDeletes } = this.enforceRetention()
 		const overCap = this.getRunCount() > runRecordMaxRunsPerUser
 		const next = this.nextRetentionDueAtMs()
@@ -4535,20 +4538,31 @@ class RunLogBase extends DurableObject<Env> {
 		return { ok: true }
 	}
 
-	private expireBuildUploads() {
-		const overdue = this.sql
-			.exec<{ id: string; ended: string }>(
-				'SELECT id, max(expires_at, created_at) AS ended FROM build_uploads WHERE completed_at IS NULL AND expires_at <= ? ORDER BY expires_at LIMIT 64',
-				new Date().toISOString(),
+	private async reconcileBuildUploads(publishingId?: string) {
+		const changes = await resolvePendingUploads(
+			this.sql,
+			this.env.APP_DB,
+			(owner) =>
+				this.ctx.id.equals(
+					this.env.RUN_LOG.idFromName(
+						runLogDurableObjectName(ownerIdFromStored(owner)),
+					),
+				),
+			publishingId,
+		)
+		for (const change of changes) {
+			// A concurrent seal or failure can finish the record during the read.
+			if (
+				this.ctx.storage.transactionSync(() =>
+					recordBuildUpload(this.sql, change),
+				)
 			)
-			.toArray()
-		for (const { id, ended } of overdue) {
-			if (recordBuildUpload(this.sql, { type: 'expired', id, ended }))
-				this.notifyBuildListeners(id, true)
+				this.notifyBuildListeners(change.id, true)
 		}
 	}
 
 	async updateBuildUpload(input: BuildUploadChange) {
+		if (input.type === 'published') await this.reconcileBuildUploads(input.id)
 		if (
 			!this.ctx.storage.transactionSync(() =>
 				recordBuildUpload(this.sql, input),
@@ -4757,8 +4771,19 @@ class RunLogBase extends DurableObject<Env> {
 				)
 			: undefined
 		const entries: Array<StoredBuildOutput> = []
-		for (const raw of fresh) {
+		for (const { checkDeliveryId, ...raw } of fresh) {
 			if (cost >= buildOutputBudget) break
+			if (
+				checkDeliveryId &&
+				raw.check &&
+				!upload &&
+				!this.sql.exec(
+					'INSERT OR IGNORE INTO build_check_deliveries(workflow_id, delivery_id) VALUES (?, ?)',
+					id,
+					checkDeliveryId,
+				).rowsWritten
+			)
+				continue
 			const entry =
 				raw.consoleKey && revoked?.has(raw.consoleKey)
 					? maskConsoleEntry(raw)
@@ -4859,7 +4884,7 @@ class RunLogBase extends DurableObject<Env> {
 	}
 
 	async listBuilds(input: BuildListInput) {
-		this.expireBuildUploads()
+		await this.reconcileBuildUploads()
 		if (input.afterRevision === this.buildRevision)
 			await this.waitForBuildChange(null)
 		return {
@@ -4880,7 +4905,6 @@ class RunLogBase extends DurableObject<Env> {
 		includeAttempts?: boolean
 	}) {
 		const { id, owner } = input
-		if (id.startsWith('pb_')) this.expireBuildUploads()
 		const record = queryBuilds(this.sql, { id, owner, limit: 1 }).records[0]
 		if (!record) return null
 		const upload = isUploadBuild(record.run.kind)
@@ -4951,6 +4975,7 @@ class RunLogBase extends DurableObject<Env> {
 		outputRevision?: number
 	}) {
 		const { id } = input
+		if (id.startsWith('pb_')) await this.reconcileBuildUploads()
 		const first = this.buildSnapshot(input)
 		if (
 			!first ||
@@ -4961,6 +4986,7 @@ class RunLogBase extends DurableObject<Env> {
 		)
 			return first
 		await this.waitForBuildChange(id)
+		if (id.startsWith('pb_')) await this.reconcileBuildUploads()
 		return this.buildSnapshot(input)
 	}
 

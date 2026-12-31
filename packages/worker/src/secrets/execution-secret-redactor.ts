@@ -25,7 +25,18 @@ function base64Encode(value: string) {
 /** `value` plus its URL-encoded and base64 forms, for tracking. */
 export function secretValueForms(value: string) {
 	if (value.length === 0) return []
-	return [...new Set([value, encodeURIComponent(value), base64Encode(value)])]
+	// JSON permits lone surrogates. Keep the exact input and also cover the
+	// replacement character that UTF-8 encoders use for those code units.
+	// Unicode mode leaves valid surrogate pairs intact.
+	const unicode = value.replace(/[\uD800-\uDFFF]/gu, '\uFFFD')
+	return [
+		...new Set([
+			value,
+			unicode,
+			encodeURIComponent(unicode),
+			base64Encode(unicode),
+		]),
+	]
 }
 
 export function trackSecretValueForms(

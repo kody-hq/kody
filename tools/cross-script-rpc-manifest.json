@@ -3841,10 +3841,10 @@
 			"export type BuildEvent = {\n    seq: number;\n    at: string;\n    phase: string;\n    message: string;\n    output?: Array<BuildOutput>;\n    outputLines?: number;\n}; /* resolves: packages/worker/src/run-records/build-output.ts:BuildOutput */"
 		],
 		"packages/worker/src/run-records/build-output.ts:BuildOutput": [
-			"export type BuildOutput = {\n    source: 'executor' | 'builder' | 'artifact' | 'check';\n    level: RunLogLevel;\n    message: string;\n    attemptId?: string;\n    check?: {\n        kind: string;\n        ok: boolean;\n    };\n    batch?: CheckBatch;\n}; /* resolves: packages/worker/src/run-records/types.ts:RunLogLevel, packages/worker/src/run-records/build-output.ts:CheckBatch */"
+			"type BuildOutput = {\n    source: 'executor' | 'builder' | 'artifact' | 'check';\n    level: RunLogLevel;\n    message: string;\n    attemptId?: string;\n    check?: {\n        kind: string;\n        ok: boolean;\n    };\n    batch?: CheckBatch;\n}; /* resolves: packages/worker/src/run-records/types.ts:RunLogLevel, packages/worker/src/run-records/build-output.ts:CheckBatch */"
 		],
 		"packages/worker/src/run-records/build-output.ts:BuildOutputBatch": [
-			"export type BuildOutputBatch = {\n    id: string;\n    entries: Array<StoredBuildOutput>;\n    offset?: number;\n    contextRunId?: string;\n    upload?: BuildUploadProgress;\n}; /* resolves: packages/worker/src/run-records/build-output.ts:StoredBuildOutput, packages/shared/src/execution-context-protocol/frames.ts:BuildUploadProgress */"
+			"export type BuildOutputBatch = {\n    id: string;\n    entries: Array<StoredBuildOutput & {\n        checkDeliveryId?: string;\n    }>;\n    offset?: number;\n    contextRunId?: string;\n    upload?: BuildUploadProgress;\n}; /* resolves: packages/worker/src/run-records/build-output.ts:StoredBuildOutput, packages/shared/src/execution-context-protocol/frames.ts:BuildUploadProgress */"
 		],
 		"packages/worker/src/run-records/build-output.ts:CheckBatch": [
 			"export type CheckBatch = {\n    kind: 'typecheck' | 'bundle';\n    index: number;\n    total: number;\n};"
