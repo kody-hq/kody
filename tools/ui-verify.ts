@@ -7,6 +7,11 @@
  *   pnpm run ui:verify                 # verify
  *   pnpm run ui:verify --update     # accept current rendering as the baseline
  *   pnpm run ui:verify -g gallery   # only targets whose title matches
+ *   pnpm run ui:verify --require-docker  # fail instead of skipping visual diffs
+ *
+ * Without Docker (outside CI and without --require-docker or --update) visual
+ * diffs are skipped and everything else runs. Never install Docker or a VM to
+ * get them; CI enforces the baselines.
  */
 import { spawnSync } from 'node:child_process'
 import { rmSync } from 'node:fs'
@@ -17,13 +22,19 @@ import { uiVerifyPaths } from '../e2e/ui-verify/paths.ts'
 import {
 	pinnedBrowserEndpointEnv,
 	pinnedBrowserImage,
+	pinnedBrowserMissingMessage,
+	pinnedBrowserRequired,
 	pinnedBrowserRunArgs,
+	requireDockerFlag,
 	visualChecksSkippedNote,
 } from '../e2e/ui-verify/pinned-browser.ts'
 
 const args = process.argv.slice(2)
 const update = args.includes('--update')
-const passthrough = args.filter((arg) => arg !== '--update')
+const requireDocker = args.includes(requireDockerFlag)
+const passthrough = args.filter(
+	(arg) => arg !== '--update' && arg !== requireDockerFlag,
+)
 
 function freePort() {
 	return new Promise<number>((resolve, reject) => {
@@ -106,10 +117,8 @@ if (setup.status !== 0) process.exit(setup.status ?? 1)
 
 const browser = await startPinnedBrowser()
 if (!browser) {
-	if (update || process.env.CI) {
-		console.error(
-			`ui:verify needs Docker to render baselines in ${pinnedBrowserImage}. Start Docker and rerun.`,
-		)
+	if (pinnedBrowserRequired({ update, requireDocker, env: process.env })) {
+		console.error(pinnedBrowserMissingMessage({ update }))
 		process.exit(1)
 	}
 	console.warn(`\n${visualChecksSkippedNote}\n`)

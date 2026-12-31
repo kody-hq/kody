@@ -10,7 +10,8 @@ Kody is your agents' cloud. Open only the pointers for your task.
   [Cloud Agent VM](./docs/contributing/cloud-agents.md); reuse what exists in
   the [primitives catalog](./docs/contributing/architecture/primitives.yaml)
 - UI: [components](./docs/contributing/ui-components.md),
-  [ui:verify](./docs/contributing/ui-verify.md),
+  [ui:verify](./docs/contributing/ui-verify.md) (visual baselines run only in CI
+  or where Docker already exists; never install Docker or a VM for them),
   [control-kody](./docs/contributing/control-kody.md)
 - Security: [security](./docs/contributing/security.md)
 - Docs: [documentation](./docs/contributing/documentation.md),

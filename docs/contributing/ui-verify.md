@@ -29,6 +29,7 @@ screenshots together as the `ui-verify` artifact even when a check fails.
 pnpm run ui:verify                       # verify everything
 pnpm run ui:verify -g gallery         # only targets whose title matches
 pnpm run ui:verify --update           # accept current rendering as baseline
+pnpm run ui:verify --require-docker   # fail instead of skipping visual diffs
 ```
 
 ## When it fails
@@ -43,14 +44,23 @@ Read `.tmp/ui-verify/report.md`. Each failure names the page, theme and width.
   regression, fix it. If the change is intended, run
   `pnpm run ui:verify --update`, look at
   `git diff --stat e2e/ui-verify/baselines` to confirm only the pages you meant
-  to change moved, and commit the baselines with the change.
+  to change moved, and commit the baselines with the change. Updating needs
+  Docker; on a machine without it, say the baselines need an update and leave it
+  to CI or someone with Docker instead of installing anything.
 
 Screenshots render in the official Playwright Docker image that matches the
 installed `@playwright/test` (`mcr.microsoft.com/playwright:v<version>-noble`),
 so baselines match on every OS and in CI. The app still runs on the host; the
-browser reaches it through Playwright's `exposeNetwork`. Without Docker, axe and
-keyboard checks still run, visual diffs are skipped, and the report says so. CI
-and `--update` fail instead of skipping.
+browser reaches it through Playwright's `exposeNetwork`.
+
+Visual baselines only run in CI or on a machine where Docker already exists.
+Without Docker, `ui:verify` skips the visual diffs, runs axe, keyboard and every
+other check, says so in the output and the report, and exits with their result.
+Agents must not install or start Docker, Colima, Lima, OrbStack, Podman or any
+other VM or container runtime to get visual diffs; leave them to CI. CI (the
+`CI` environment variable) and `--require-docker` fail instead of skipping, and
+so does `--update`, because baselines can only be rendered in the pinned
+browser.
 
 ## Component gallery
 
