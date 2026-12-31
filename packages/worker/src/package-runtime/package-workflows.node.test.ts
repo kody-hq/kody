@@ -26,7 +26,6 @@ import {
 	accountSuspendedMessage,
 } from '#worker/account/account-suspension.ts'
 import type { PackageInvocationStoredResponse } from '#worker/package-invocations/repo.ts'
-import type { WorkflowProjectionUpsertInput } from '#worker/run-records/service.ts'
 import { UserCodeError, isUserCodeError } from '#worker/user-code-error.ts'
 import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
 import {
@@ -69,29 +68,22 @@ vi.mock('#worker/package-invocations/service.ts', () => ({
 }))
 
 const publishRunMocks = vi.hoisted(() => ({
-	reportProgress: vi.fn(
-		async (
-			_input: Parameters<
-				typeof RunRecordsServiceModule.setWorkflowProjectionProgress
-			>[0],
-		) => ({ ok: true as const }),
-	),
+	reportProgress: vi.fn<
+		typeof RunRecordsServiceModule.setWorkflowProjectionProgress
+	>(async () => ({ ok: true })),
 	routeDurablePublishBuild: vi.fn(),
 	publishReconciledPush: vi.fn(),
 	backOffReconciledPush: vi.fn(),
 }))
 
 vi.mock('#worker/publish-offload/durable-publish-route.ts', () => ({
-	routeDurablePublishBuild: (...args: Array<unknown>) =>
-		publishRunMocks.routeDurablePublishBuild(...args),
+	routeDurablePublishBuild: publishRunMocks.routeDurablePublishBuild,
 }))
 
 vi.mock('#worker/jobs/reconciled-push-publish.ts', async (original) => ({
 	...(await original<typeof ReconciledPushPublishModule>()),
-	publishReconciledPush: (...args: Array<unknown>) =>
-		publishRunMocks.publishReconciledPush(...args),
-	backOffReconciledPush: (...args: Array<unknown>) =>
-		publishRunMocks.backOffReconciledPush(...args),
+	publishReconciledPush: publishRunMocks.publishReconciledPush,
+	backOffReconciledPush: publishRunMocks.backOffReconciledPush,
 }))
 
 vi.mock('#mcp/run-kody-registry.ts', () => ({
@@ -126,79 +118,44 @@ vi.mock('#worker/identity/background-mcp-user.ts', () => ({
 vi.mock('#worker/run-records/service.ts', () => ({
 	setWorkflowProjectionProgress: publishRunMocks.reportProgress,
 	findCompetingPackagePublishes: async () => [],
-	beginRunRecord: (
-		...args: Parameters<typeof RunRecordsServiceModule.beginRunRecord>
-	) => runRecordMocks.beginRunRecord(...args),
-	finishRunRecord: (
-		...args: Parameters<typeof RunRecordsServiceModule.finishRunRecord>
-	) => runRecordMocks.finishRunRecord(...args),
-	closeStoppedWorkflowAttemptRuns: (
-		...args: Parameters<
-			typeof RunRecordsServiceModule.closeStoppedWorkflowAttemptRuns
-		>
-	) => runRecordMocks.closeStoppedWorkflowAttemptRuns(...args),
-	ensureRunRecordStarted: () => runRecordMocks.ensureRunRecordStarted(),
-	readWorkflowStepExternalWrites: (input: {
-		workflowId: string
-		runId: string | null
-	}) => runRecordMocks.readWorkflowStepExternalWrites(input),
 	updateRunErrorTriage: vi.fn(async () => ({ ok: true as const, run: {} })),
-	upsertWorkflowProjection: (...args: Array<unknown>) =>
-		runRecordMocks.upsertWorkflowProjection(
-			...(args as [
-				{
-					env: Env
-					userId: string
-					projection: WorkflowProjectionUpsertInput
-				},
-			]),
-		),
-	getWorkflowProjection: (...args: Array<unknown>) =>
-		runRecordMocks.getWorkflowProjection(
-			...(args as [{ env: Env; userId: string; id: string }]),
-		),
-	findWorkflowProjectionByIdempotencyKey: (...args: Array<unknown>) =>
-		runRecordMocks.findWorkflowProjectionByIdempotencyKey(
-			...(args as [
-				{
-					env: Env
-					userId: string
-					idempotencyKey: string
-					bindingName?: string | null
-				},
-			]),
-		),
-	listWorkflowProjections: (...args: Array<unknown>) =>
-		runRecordMocks.listWorkflowProjections(
-			...(args as [
-				{
-					env: Env
-					userId: string
-					limit?: number | null
-					cursor?: string | null
-					status?: string | null
-					bindingName?: string | null
-				},
-			]),
-		),
-	countActiveWorkflowProjections: (...args: Array<unknown>) =>
-		runRecordMocks.countActiveWorkflowProjections(
-			...(args as [{ env: Env; userId: string }]),
-		),
-	reserveWorkflowProjectionSlot: (...args: Array<unknown>) =>
-		runRecordMocks.reserveWorkflowProjectionSlot(
-			...(args as [
-				{
-					env: Env
-					userId: string
-					projection: WorkflowProjectionUpsertInput
-				},
-			]),
-		),
-	deleteWorkflowProjectionIfCreating: (...args: Array<unknown>) =>
-		runRecordMocks.deleteWorkflowProjectionIfCreating(
-			...(args as [{ env: Env; userId: string; id: string }]),
-		),
+	// Vitest hoists this factory before the workflow fixtures are ready.
+	get beginRunRecord() {
+		return runRecordMocks.beginRunRecord
+	},
+	get finishRunRecord() {
+		return runRecordMocks.finishRunRecord
+	},
+	get closeStoppedWorkflowAttemptRuns() {
+		return runRecordMocks.closeStoppedWorkflowAttemptRuns
+	},
+	get ensureRunRecordStarted() {
+		return runRecordMocks.ensureRunRecordStarted
+	},
+	get readWorkflowStepExternalWrites() {
+		return runRecordMocks.readWorkflowStepExternalWrites
+	},
+	get upsertWorkflowProjection() {
+		return runRecordMocks.upsertWorkflowProjection
+	},
+	get getWorkflowProjection() {
+		return runRecordMocks.getWorkflowProjection
+	},
+	get findWorkflowProjectionByIdempotencyKey() {
+		return runRecordMocks.findWorkflowProjectionByIdempotencyKey
+	},
+	get listWorkflowProjections() {
+		return runRecordMocks.listWorkflowProjections
+	},
+	get countActiveWorkflowProjections() {
+		return runRecordMocks.countActiveWorkflowProjections
+	},
+	get reserveWorkflowProjectionSlot() {
+		return runRecordMocks.reserveWorkflowProjectionSlot
+	},
+	get deleteWorkflowProjectionIfCreating() {
+		return runRecordMocks.deleteWorkflowProjectionIfCreating
+	},
 }))
 
 type FinishArgs = { status: string; logs?: Array<string>; error: unknown }

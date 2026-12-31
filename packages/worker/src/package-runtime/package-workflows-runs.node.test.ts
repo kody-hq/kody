@@ -28,7 +28,6 @@ import { activeWorkflowStatusValues } from '#worker/package-runtime/workflow-sta
 import { creatingWorkflowProjectionStatus } from '#worker/run-records/workflow-projection.ts'
 import { runRecordMaxResultSnapshotBytes } from '#worker/run-records/types.ts'
 import { durablePublishWorkflowCode } from '#worker/package-runtime/durable-publish-result.ts'
-import type { WorkflowProjectionUpsertInput } from '#worker/run-records/service.ts'
 import {
 	DynamicCallableWorkflowBase,
 	cancelWorkflowRunForUser,
@@ -72,88 +71,49 @@ vi.mock('#worker/identity/background-mcp-user.ts', () => ({
 
 vi.mock('#worker/run-records/service.ts', () => ({
 	findCompetingPackagePublishes: overlapMocks.findCompeting,
-	beginRunRecord: (
-		...args: Parameters<typeof RunRecordsServiceModule.beginRunRecord>
-	) => runRecordMocks.beginRunRecord(...args),
-	finishRunRecord: (
-		...args: Parameters<typeof RunRecordsServiceModule.finishRunRecord>
-	) => runRecordMocks.finishRunRecord(...args),
-	closeStoppedWorkflowAttemptRuns: (
-		...args: Parameters<
-			typeof RunRecordsServiceModule.closeStoppedWorkflowAttemptRuns
-		>
-	) => runRecordMocks.closeStoppedWorkflowAttemptRuns(...args),
-	ensureRunRecordStarted: () => runRecordMocks.ensureRunRecordStarted(),
-	readWorkflowStepExternalWrites: (input: {
-		workflowId: string
-		runId: string | null
-	}) => runRecordMocks.readWorkflowStepExternalWrites(input),
-	upsertWorkflowProjection: (...args: Array<unknown>) =>
-		runRecordMocks.upsertWorkflowProjection(
-			...(args as [
-				{
-					env: Env
-					userId: string
-					projection: WorkflowProjectionUpsertInput
-				},
-			]),
-		),
 	setWorkflowProjectionProgress: async (input: {
 		id: string
 		progress: unknown
 	}) => {
 		reportedRunProgress.push({ id: input.id, progress: input.progress })
 	},
-	getWorkflowProjection: (...args: Array<unknown>) =>
-		runRecordMocks.getWorkflowProjection(
-			...(args as [{ env: Env; userId: string; id: string }]),
-		),
-	findWorkflowProjectionByIdempotencyKey: (...args: Array<unknown>) =>
-		runRecordMocks.findWorkflowProjectionByIdempotencyKey(
-			...(args as [
-				{
-					env: Env
-					userId: string
-					idempotencyKey: string
-					bindingName?: string | null
-				},
-			]),
-		),
-	listWorkflowProjections: (...args: Array<unknown>) =>
-		runRecordMocks.listWorkflowProjections(
-			...(args as [
-				{
-					env: Env
-					userId: string
-					limit?: number | null
-					cursor?: string | null
-					status?: string | null
-					statuses?: ReadonlyArray<string> | null
-					bindingName?: string | null
-					id?: string | null
-					packageId?: string | null
-					since?: string | null
-				},
-			]),
-		),
-	countActiveWorkflowProjections: (...args: Array<unknown>) =>
-		runRecordMocks.countActiveWorkflowProjections(
-			...(args as [{ env: Env; userId: string }]),
-		),
-	reserveWorkflowProjectionSlot: (...args: Array<unknown>) =>
-		runRecordMocks.reserveWorkflowProjectionSlot(
-			...(args as [
-				{
-					env: Env
-					userId: string
-					projection: WorkflowProjectionUpsertInput
-				},
-			]),
-		),
-	deleteWorkflowProjectionIfCreating: (...args: Array<unknown>) =>
-		runRecordMocks.deleteWorkflowProjectionIfCreating(
-			...(args as [{ env: Env; userId: string; id: string }]),
-		),
+	// Vitest hoists this factory before the workflow fixtures are ready.
+	get beginRunRecord() {
+		return runRecordMocks.beginRunRecord
+	},
+	get finishRunRecord() {
+		return runRecordMocks.finishRunRecord
+	},
+	get closeStoppedWorkflowAttemptRuns() {
+		return runRecordMocks.closeStoppedWorkflowAttemptRuns
+	},
+	get ensureRunRecordStarted() {
+		return runRecordMocks.ensureRunRecordStarted
+	},
+	get readWorkflowStepExternalWrites() {
+		return runRecordMocks.readWorkflowStepExternalWrites
+	},
+	get upsertWorkflowProjection() {
+		return runRecordMocks.upsertWorkflowProjection
+	},
+	get getWorkflowProjection() {
+		return runRecordMocks.getWorkflowProjection
+	},
+	get findWorkflowProjectionByIdempotencyKey() {
+		return runRecordMocks.findWorkflowProjectionByIdempotencyKey
+	},
+	get listWorkflowProjections() {
+		return runRecordMocks.listWorkflowProjections
+	},
+	get countActiveWorkflowProjections() {
+		return runRecordMocks.countActiveWorkflowProjections
+	},
+	get reserveWorkflowProjectionSlot() {
+		return runRecordMocks.reserveWorkflowProjectionSlot
+	},
+	get deleteWorkflowProjectionIfCreating() {
+		return runRecordMocks.deleteWorkflowProjectionIfCreating
+	},
 }))
 
 const overlapMocks = vi.hoisted(() => ({

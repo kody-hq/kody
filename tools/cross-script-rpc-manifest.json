@@ -1127,6 +1127,9 @@
 			]
 		},
 		"packages/worker/src/runtime-worker.ts:RunLog": {
+			"appendBuildOutput": [
+				"(input: { id: string; entries: Array<BuildOutput>; offset?: number; upload?: BuildUploadProgress; }): Promise<void> /* resolves: packages/worker/src/run-records/build-output.ts:BuildOutput, packages/shared/src/execution-context-protocol/frames.ts:BuildUploadProgress */"
+			],
 			"bulkUpdateRunErrorTriage": [
 				"(input: BulkUpdateRunErrorTriageInput): Promise<BulkUpdateRunErrorTriageResult> /* resolves: packages/worker/src/run-records/run-log-do.ts:BulkUpdateRunErrorTriageResult, packages/worker/src/run-records/run-log-do.ts:BulkUpdateRunErrorTriageInput */"
 			],
@@ -1226,6 +1229,9 @@
 			"listActivationMilestones": [
 				"(): Promise<Array<ActivationMilestoneRecord>> /* resolves: packages/worker/src/run-records/package-activation-state.ts:ActivationMilestoneRecord */"
 			],
+			"listBuilds": [
+				"(input: BuildListInput): Promise<{ revision: `${string}-${string}-${string}-${string}-${string}`; records: { sourceId: string | null; updatedAt: string; run: { id: string; packageId: string | null; repo: string | null; commit: string | null; kind: \"Check\" | \"Push\" | \"Local\" | \"Context\" | \"Publish\"; created: string; ended: string | null; progress: WorkflowProjectionProgress | null; active: boolean; state: NonNullable<\"failed\" | \"active\" | \"passed\" | \"approval\" | \"cancelled\" | \"skipped\" | \"finished\" | undefined>; status: string; error: string | null; retry: string | null; }; }[]; previousCursor: string | null; nextCursor: string | null; }> /* resolves: packages/worker/src/run-records/build-history.ts:BuildListInput */"
+			],
 			"listPackageRunSuccesses": [
 				"(): Promise<Array<PackageRunSuccessRecord>> /* resolves: packages/worker/src/run-records/package-activation-state.ts:PackageRunSuccessRecord */"
 			],
@@ -1244,6 +1250,9 @@
 			],
 			"platformExecutionCountsSlice": [
 				"(input: { sinceDay: string; sinceMonthDay: string; }): Promise<PlatformOrgExecutionCountsSlice> /* resolves: packages/worker/src/run-records/execution-counts.ts:PlatformOrgExecutionCountsSlice */"
+			],
+			"readBuildSnapshot": [
+				"(input: { owner: string; id: string; after?: number; wait?: boolean; includeAttempts?: boolean; }): Promise<{ events: (BuildEvent & Omit<StoredBuildEvent, \"output_json\" | \"output_lines\">)[]; more: boolean; related: { id: string; label: string; } | undefined; awaitingPublish: boolean; previous: { id: string; commit: string | null; created: string; ended: string; } | null; attempts: { id: string; started: string; duration: number | null; status: string; user: string | null; error: string | null; logs: Array<{ level: string; message: string; }>; }[]; sourceId: string | null; updatedAt: string; run: { id: string; packageId: string | null; repo: string | null; commit: string | null; kind: \"Check\" | \"Push\" | \"Local\" | \"Context\" | \"Publish\"; created: string; ended: string | null; progress: WorkflowProjectionProgress | null; active: boolean; state: NonNullable<\"failed\" | \"active\" | \"passed\" | \"approval\" | \"cancelled\" | \"skipped\" | \"finished\" | undefined>; status: string; error: string | null; retry: string | null; }; } | null>"
 			],
 			"recordExternalWrite": [
 				"(input: { runId: string; write: RunExternalWrite; }): Promise<{ recorded: number; }> /* resolves: packages/worker/src/run-records/external-writes.ts:RunExternalWrite */"
@@ -1295,6 +1304,9 @@
 			"touchPackageInvocation": [
 				"(input: { invocationId: string; claimUpdatedAt: string; }): Promise<{ touched: boolean; claimUpdatedAt: string | null; record: PackageInvocationLedgerRecord | null; }> /* resolves: packages/worker/src/run-records/run-log-do.ts:PackageInvocationLedgerRecord */"
 			],
+			"updateBuildUpload": [
+				"(input: BuildUploadChange): Promise<boolean> /* resolves: packages/worker/src/run-records/build-uploads.ts:BuildUploadChange */"
+			],
 			"updateRunErrorTriage": [
 				"(input: UpdateRunErrorTriageInput): Promise<UpdateRunErrorTriageResult> /* resolves: packages/worker/src/run-records/run-log-do.ts:UpdateRunErrorTriageResult, packages/worker/src/run-records/run-log-do.ts:UpdateRunErrorTriageInput */"
 			],
@@ -1306,7 +1318,8 @@
 			],
 			"upsertWorkflowProjection": [
 				"(input: WorkflowProjectionUpsertInput): Promise<{ ok: true; }> /* resolves: packages/worker/src/run-records/workflow-projection.ts:WorkflowProjectionUpsertInput */"
-			]
+			],
+			"waitForProviderUpload": ["(input: { id: string; }): Promise<boolean>"]
 		},
 		"packages/worker/src/platform-worker.ts:UserMeter": {
 			"acquireWriteLease": [
@@ -1855,7 +1868,7 @@
 				"(ownerId: OwnerId, fileId: string, revisionId: string): Promise<Record<string, import(\"zod\").JSONType> | undefined> /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
 			],
 			"publicPresentationSession": [
-				"(ownerId: OwnerId, fileId: string, id: string, knownRevision?: string, invitationHash?: string): Promise<{ deck: { id: string; name: string; revisionId: string; mediaType: string; encoding: \"utf8\" | \"base64\" | undefined; content: string; } | undefined; status: \"live\" | \"reconnecting\" | \"ended\"; position: { slideId: string; fragment: number; media: { key: string; time: number; paused: boolean; rate: number; }[] | undefined; mediaElapsedMs: number | undefined; revisionId: string; }; } | null> /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
+				"(ownerId: OwnerId, fileId: string, id: string, knownRevision?: string, invitationHash?: string): Promise<{ deck: { id: string; name: string; revisionId: string; mediaType: string; encoding: \"utf8\" | \"base64\" | undefined; content: string; } | undefined; status: \"ended\" | \"live\" | \"reconnecting\"; position: { slideId: string; fragment: number; media: { key: string; time: number; paused: boolean; rate: number; }[] | undefined; mediaElapsedMs: number | undefined; revisionId: string; }; } | null> /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
 			],
 			"purge": [
 				"(ownerId: OwnerId, fileId: string): Promise<void> /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
@@ -2002,7 +2015,7 @@
 				"(input: IsolatedExecuteBundleRequest): Promise<PooledExecuteBundleReply> /* resolves: packages/worker/src/package-runtime/isolated-execute-bundle.ts:PooledExecuteBundleReply, packages/worker/src/package-runtime/isolated-execute-bundle.ts:IsolatedExecuteBundleRequest */"
 			],
 			"checkExternalRef": [
-				"(input: { sourceId: string; userId: OwnerId; commit: string; baseUrl?: string; expectedPackageScope?: string; }): Promise<RepoExternalRefCheckResult> /* resolves: packages/worker/src/repo/types.ts:RepoExternalRefCheckResult, packages/shared/src/owner-person-ids.ts:OwnerId */"
+				"(input: { build?: BuildCheckContext; sourceId: string; userId: OwnerId; commit: string; baseUrl?: string; expectedPackageScope?: string; }): Promise<RepoExternalRefCheckResult> /* resolves: packages/worker/src/repo/types.ts:RepoExternalRefCheckResult, packages/worker/src/run-records/build-progress.ts:BuildCheckContext, packages/shared/src/owner-person-ids.ts:OwnerId */"
 			],
 			"cleanupSessionBranch": [
 				"(input: { sessionId: string; userId: OwnerId; reason: \"expired\" | \"abandoned\" | \"source_deleted\"; }): Promise<{ ok: true; sessionId: string; branch: string; branchDeleted: boolean; }> /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
@@ -2441,6 +2454,9 @@
 		"packages/shared/src/execution-context-protocol/envelope.ts:Ed25519PublicJwk": [
 			"export type Ed25519PublicJwk = {\n    kty: 'OKP';\n    crv: 'Ed25519';\n    x: string;\n};"
 		],
+		"packages/shared/src/execution-context-protocol/frames.ts:BuildUploadProgress": [
+			"export type BuildUploadProgress = {\n    done: number;\n    total: number;\n    unit?: 'asset';\n};"
+		],
 		"packages/shared/src/execution-context-protocol/frames.ts:EcpCancelReason": [
 			"export type EcpCancelReason = (typeof ecpCancelReasons)[number]; /* resolves: typeof packages/shared/src/execution-context-protocol/frames.ts:ecpCancelReasons */"
 		],
@@ -2460,7 +2476,7 @@
 			"export type EcpHopOperation = {\n    op: string;\n    count: number;\n    totalMs: number;\n    p50Ms: number;\n    p95Ms: number;\n    maxMs: number;\n    serverMs: number;\n    accountStateMs: number;\n    writeLeaseMs: number;\n    dispatchMs: number;\n    failed: number;\n};"
 		],
 		"packages/shared/src/execution-context-protocol/frames.ts:EcpPublishBuildSource": [
-			"export type EcpPublishBuildSource = {\n    buildRequest?: BuildRequestV1;\n    kind: 'publish-build';\n    buildId: string;\n    packageId: string;\n    packageName: string;\n    commit: string;\n    builderVersion: number;\n    builderDigest?: string;\n    plan: PublishBuildPlan;\n    sourceRoot?: string;\n    manifestPath?: string;\n    clone: {\n        remote: string;\n        token: string;\n        expiresAt: string;\n    };\n    upload: {\n        path: string;\n        ticket: string;\n    };\n}; /* resolves: packages/shared/src/build-contract.ts:BuildRequestV1, packages/shared/src/execution-context-protocol/frames.ts:PublishBuildPlan */"
+			"export type EcpPublishBuildSource = {\n    streamOutput?: true;\n    buildRequest?: BuildRequestV1;\n    kind: 'publish-build';\n    buildId: string;\n    packageId: string;\n    packageName: string;\n    commit: string;\n    builderVersion: number;\n    builderDigest?: string;\n    plan: PublishBuildPlan;\n    sourceRoot?: string;\n    manifestPath?: string;\n    clone: {\n        remote: string;\n        token: string;\n        expiresAt: string;\n    };\n    upload: {\n        path: string;\n        ticket: string;\n    };\n}; /* resolves: packages/shared/src/build-contract.ts:BuildRequestV1, packages/shared/src/execution-context-protocol/frames.ts:PublishBuildPlan */"
 		],
 		"packages/shared/src/execution-context-protocol/frames.ts:EcpRunRequestBody": [
 			"export type EcpRunRequestBody = {\n    hopRecordingExpiresAt?: number;\n    runId: string;\n    deadline: number;\n    acceptBy: number;\n    requestedBy: {\n        userId: string;\n        handle: string | null;\n        orgId: string;\n        orgSlug: string | null;\n    };\n    source: EcpRunSource;\n    params?: unknown;\n    conversationId?: string;\n    responseLimit?: number;\n    credentialPicks: Record<string, Array<string>>;\n    limits: {\n        timeoutMs: number;\n        maxResultBytes: number;\n        memoryMb: number;\n    };\n    grantVersion: number;\n    apiUrl: string;\n    sharedRun?: boolean;\n    sandboxHostCommands?: boolean;\n}; /* resolves: packages/shared/src/execution-context-protocol/frames.ts:EcpRunSource */"
@@ -3198,7 +3214,7 @@
 			"export type ExecutionContextAuditRow = {\n    id: number;\n    at: string;\n    event: string;\n    actor: {\n        userId: string;\n        handle: string | null;\n    } | null;\n    orgId: string | null;\n    detailJson: string | null;\n};"
 		],
 		"packages/worker/src/execution-contexts/session-do.ts:ExecutionContextLease": [
-			"export type ExecutionContextLease = {\n    runId: string;\n    ecid: string;\n    requester: {\n        userId: string;\n        handle: string | null;\n    };\n    orgId: string;\n    callerScopes: Array<string> | null;\n    profileId?: string | null;\n    runtime: EcpGrant['runtime'];\n    deadline: number;\n    timeoutMs?: number;\n    surfaceTimeoutMs?: number;\n    workflowStep?: boolean;\n    sharedRun: boolean;\n    credentials?: CredentialCallMapJson | null;\n    packages?: ExecutionContextRunPackages;\n    automationHandler?: AutomationInternalHandler | null;\n    automationPackageName?: string | null;\n    enablementId?: string | null;\n    enablementRevision?: number;\n}; /* resolves: packages/shared/src/execution-context-protocol/frames.ts:EcpGrant, packages/worker/src/credentials/credential-call-map.ts:CredentialCallMapJson, packages/worker/src/execution-contexts/run-packages.ts:ExecutionContextRunPackages, packages/worker/src/execution-contexts/automation-settings.ts:AutomationInternalHandler */"
+			"export type ExecutionContextLease = {\n    runId: string;\n    buildWorkflowId?: string;\n    buildLogOffset?: number;\n    buildLogChars?: number;\n    ecid: string;\n    requester: {\n        userId: string;\n        handle: string | null;\n    };\n    orgId: string;\n    callerScopes: Array<string> | null;\n    profileId?: string | null;\n    runtime: EcpGrant['runtime'];\n    deadline: number;\n    timeoutMs?: number;\n    surfaceTimeoutMs?: number;\n    workflowStep?: boolean;\n    sharedRun: boolean;\n    credentials?: CredentialCallMapJson | null;\n    packages?: ExecutionContextRunPackages;\n    automationHandler?: AutomationInternalHandler | null;\n    automationPackageName?: string | null;\n    enablementId?: string | null;\n    enablementRevision?: number;\n}; /* resolves: packages/shared/src/execution-context-protocol/frames.ts:EcpGrant, packages/worker/src/credentials/credential-call-map.ts:CredentialCallMapJson, packages/worker/src/execution-contexts/run-packages.ts:ExecutionContextRunPackages, packages/worker/src/execution-contexts/automation-settings.ts:AutomationInternalHandler */"
 		],
 		"packages/worker/src/execution-contexts/session-do.ts:ExecutionContextPause": [
 			"export type ExecutionContextPause = {\n    at: string;\n    by: string | null;\n    reason: string | null;\n};"
@@ -3348,7 +3364,7 @@
 			"export type Capability<TResult = CapabilityResult> = {\n    name: string;\n    domain: CapabilityDomain;\n    description: string;\n    keywords: Array<string>;\n    readOnly: boolean;\n    idempotent: boolean;\n    destructive: boolean;\n    orgPermission: SurfacePermission;\n    accountLevel?: true;\n    contextRuns: CapabilityContextRunsPolicy;\n    requiresLivePerson: 'always' | 'by-input' | 'never';\n    requiredRole?: RoleName;\n    requiredPermission?: PermissionString;\n    featureFlag?: FeatureFlagKey;\n    source: CapabilitySource;\n    mcpServer?: CapabilityMcpServerMetadata;\n    inputSchema: CapabilityJsonSchema;\n    outputSchema?: JsonSchemaToolDescriptor['outputSchema'];\n    inputTypeDefinition: string;\n    outputTypeDefinition?: string;\n    handler: (args: Record<string, unknown>, ctx: CapabilityContext) => Promise<TResult>;\n}; /* resolves: packages/worker/src/mcp/capabilities/types.ts:CapabilityResult, packages/worker/src/mcp/capabilities/domain-metadata.ts:CapabilityDomain, packages/worker/src/authorization/authorize.ts:SurfacePermission, packages/worker/src/mcp/capabilities/types.ts:CapabilityContextRunsPolicy, packages/worker/universal/permissions.ts:RoleName, packages/worker/universal/permissions.ts:PermissionString, packages/worker/universal/feature-flags/registry.ts:FeatureFlagKey, packages/worker/src/mcp/capabilities/types.ts:CapabilitySource, packages/worker/src/mcp/capabilities/types.ts:CapabilityMcpServerMetadata, packages/worker/src/mcp/capabilities/types.ts:CapabilityJsonSchema, packages/worker/src/mcp/capabilities/types.ts:CapabilityContext */"
 		],
 		"packages/worker/src/mcp/capabilities/types.ts:CapabilityContext": [
-			"export type CapabilityContext = {\n    env: Env;\n    callerContext: McpCallerContext;\n    reportProgress?: McpReportProgress;\n    waitUntil?: (promise: Promise<unknown>) => void;\n    openApiPrincipal?: CapabilityOpenApiPrincipal;\n    localExecuteHop?: true;\n    localPackageStamp?: Extract<PackageStamp, {\n        kind: 'claimed';\n    }>;\n    credentialClientBinding?: string;\n}; /* resolves: packages/shared/src/chat.ts:McpCallerContext, packages/worker/src/mcp/progress.ts:McpReportProgress, packages/worker/src/mcp/capabilities/types.ts:CapabilityOpenApiPrincipal, packages/worker/src/credentials/package-stamp.ts:PackageStamp */"
+			"export type CapabilityContext = {\n    env: Env;\n    callerContext: McpCallerContext;\n    reportProgress?: McpReportProgress;\n    buildWorkflowId?: string;\n    waitUntil?: (promise: Promise<unknown>) => void;\n    openApiPrincipal?: CapabilityOpenApiPrincipal;\n    localExecuteHop?: true;\n    localPackageStamp?: Extract<PackageStamp, {\n        kind: 'claimed';\n    }>;\n    credentialClientBinding?: string;\n}; /* resolves: packages/shared/src/chat.ts:McpCallerContext, packages/worker/src/mcp/progress.ts:McpReportProgress, packages/worker/src/mcp/capabilities/types.ts:CapabilityOpenApiPrincipal, packages/worker/src/credentials/package-stamp.ts:PackageStamp */"
 		],
 		"packages/worker/src/mcp/capabilities/types.ts:CapabilityContextRunsPolicy": [
 			"type CapabilityContextRunsPolicy = 'allow' | 'deny';"
@@ -3408,7 +3424,7 @@
 			"type McpProgressToken = string | number;"
 		],
 		"packages/worker/src/mcp/progress.ts:McpProgressUpdate": [
-			"export type McpProgressUpdate = {\n    progress: number;\n    total?: number;\n    message?: string;\n};"
+			"export type McpProgressUpdate = {\n    phase?: string;\n    progress: number;\n    total?: number;\n    message?: string;\n};"
 		],
 		"packages/worker/src/mcp/progress.ts:McpReportProgress": [
 			"export type McpReportProgress = (update: McpProgressUpdate) => Promise<void>; /* resolves: packages/worker/src/mcp/progress.ts:McpProgressUpdate */"
@@ -3678,7 +3694,7 @@
 			"type PublishWorkApprovalInput = {\n    source: EntitySourceRow;\n    pendingCommit: string;\n    requestedByUserId?: string | null;\n    pausedSession?: PausedSessionPublish;\n    pausedExternalPublish?: PausedExternalPublish;\n}; /* resolves: packages/worker/src/repo/types.ts:EntitySourceRow, packages/worker/src/credentials/credential-needs-approval.ts:PausedSessionPublish, packages/worker/src/credentials/credential-needs-approval.ts:PausedExternalPublish */"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkChecksInput": [
-			"export type PublishWorkChecksInput = {\n    manifestPath: string;\n    sourceRoot: string;\n    baseUrl: string;\n    sourceId?: string;\n    expectedPackageScope?: string;\n    mode: 'authoring' | 'session';\n    deferBundleCheckToRebuild?: boolean;\n    externalAssetDirectory?: string;\n    typecheckRanOffWorker?: boolean;\n    requirePackageDocs?: boolean;\n    enforceAppCapabilities?: boolean;\n};"
+			"export type PublishWorkChecksInput = {\n    build?: BuildCheckContext;\n    manifestPath: string;\n    sourceRoot: string;\n    baseUrl: string;\n    sourceId?: string;\n    expectedPackageScope?: string;\n    mode: 'authoring' | 'session';\n    deferBundleCheckToRebuild?: boolean;\n    externalAssetDirectory?: string;\n    typecheckRanOffWorker?: boolean;\n    requirePackageDocs?: boolean;\n    enforceAppCapabilities?: boolean;\n}; /* resolves: packages/worker/src/run-records/build-progress.ts:BuildCheckContext */"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkChecksResult": [
 			"type PublishWorkChecksResult = {\n    ok: boolean;\n    results: Array<RepoCheckResult>;\n    manifest: AuthoredPackageJson | null;\n    phaseTimings?: PublishPhaseTimings;\n}; /* resolves: packages/worker/src/repo/checks.ts:RepoCheckResult, packages/worker/src/package-registry/types.ts:AuthoredPackageJson, packages/worker/src/repo/publish-phase-timing.ts:PublishPhaseTimings */"
@@ -3705,7 +3721,7 @@
 			"export type PublishWorkRequest = {\n    [Op in PublishWorkOp]: {\n        op: Op;\n        stagingKey: string;\n        userId: OwnerId;\n        input: PublishWorkOps[Op]['input'];\n    };\n}[PublishWorkOp]; /* resolves: packages/worker/src/repo/publish-work.ts:PublishWorkOp, packages/shared/src/owner-person-ids.ts:OwnerId, packages/worker/src/repo/publish-work.ts:PublishWorkOps, packages/worker/src/repo/publish-work.ts:PublishWorkOp */"
 		],
 		"packages/worker/src/repo/repo-session-do.ts:RepoExternalRefPublishInput": [
-			"type RepoExternalRefPublishInput = {\n    sessionId: string;\n    sourceId: string;\n    userId: OwnerId;\n    newCommit: string;\n    branch?: string;\n    expectedHead?: string | null;\n    expectedPublishedCommit?: string | null;\n    allowForce?: boolean;\n    destructiveOverwriteConfirmed?: boolean;\n    baseUrl?: string;\n    rebuildPackageArtifacts?: boolean;\n    expectedPackageScope?: string;\n    protectedMainMerge?: boolean;\n    credentialNeedsApproved?: boolean;\n    requirePackageDocs?: boolean;\n    enforceAppCapabilities?: boolean;\n    requestedByUserId?: string | null;\n    publisherRequest?: RequestContext | null;\n    deferBundleCheckToRebuild?: boolean;\n    reconciledPush?: boolean;\n    assetsDigest?: string;\n    publisherAssets?: PublisherAssets;\n    uploadedBuildId?: string;\n    resumeFinalize?: boolean;\n    refuseCredentialNeedsApproval?: boolean;\n    beforeFinalize?: () => Promise<void>;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/request-context.ts:RequestContext, packages/worker/src/publish-offload/asset-upload.ts:PublisherAssets */"
+			"type RepoExternalRefPublishInput = {\n    build?: BuildCheckContext;\n    sessionId: string;\n    sourceId: string;\n    userId: OwnerId;\n    newCommit: string;\n    branch?: string;\n    expectedHead?: string | null;\n    expectedPublishedCommit?: string | null;\n    allowForce?: boolean;\n    destructiveOverwriteConfirmed?: boolean;\n    baseUrl?: string;\n    rebuildPackageArtifacts?: boolean;\n    expectedPackageScope?: string;\n    protectedMainMerge?: boolean;\n    credentialNeedsApproved?: boolean;\n    requirePackageDocs?: boolean;\n    enforceAppCapabilities?: boolean;\n    requestedByUserId?: string | null;\n    publisherRequest?: RequestContext | null;\n    deferBundleCheckToRebuild?: boolean;\n    reconciledPush?: boolean;\n    assetsDigest?: string;\n    publisherAssets?: PublisherAssets;\n    uploadedBuildId?: string;\n    resumeFinalize?: boolean;\n    refuseCredentialNeedsApproval?: boolean;\n    beforeFinalize?: () => Promise<void>;\n}; /* resolves: packages/worker/src/run-records/build-progress.ts:BuildCheckContext, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/request-context.ts:RequestContext, packages/worker/src/publish-offload/asset-upload.ts:PublisherAssets */"
 		],
 		"packages/worker/src/repo/repo-session-do.ts:RepoSessionPublishInput": [
 			"type RepoSessionPublishInput = {\n    sessionId: string;\n    userId: OwnerId;\n    force?: boolean;\n    destructiveOverwriteConfirmed?: boolean;\n    privateVisibilityChangeConfirmed?: boolean;\n    rebuildPackageArtifacts?: boolean;\n    trackPackageFinalization?: boolean;\n    absorbedUpstreamCommit?: string;\n    expectedPackageScope?: string;\n    commitMessage?: string;\n    credentialNeedsApproved?: boolean;\n    requestedByUserId?: string | null;\n    promotePublished?: boolean;\n    expectedHeadCommit?: string;\n    publisherRequest?: RequestContext | null;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/request-context.ts:RequestContext */"
@@ -3815,6 +3831,27 @@
 		"packages/worker/src/run-records/admin-insights-snapshot.ts:RunLogAdminInsightsWorkflowStatusCount": [
 			"type RunLogAdminInsightsWorkflowStatusCount = {\n    status: string;\n    count: number;\n};"
 		],
+		"packages/worker/src/run-records/build-history.ts:BuildListInput": [
+			"export type BuildListInput = BuildFilters & {\n    owner: string;\n    afterRevision?: string;\n    id?: string;\n    since?: string;\n    limit: number;\n    sourceId?: string;\n    upload?: boolean;\n}; /* resolves: packages/worker/universal/builds.ts:BuildFilters */"
+		],
+		"packages/worker/src/run-records/build-output.ts:BuildEvent": [
+			"export type BuildEvent = {\n    seq: number;\n    at: string;\n    phase: string;\n    message: string;\n    output?: Array<BuildOutput>;\n    outputLines?: number;\n}; /* resolves: packages/worker/src/run-records/build-output.ts:BuildOutput */"
+		],
+		"packages/worker/src/run-records/build-output.ts:BuildOutput": [
+			"export type BuildOutput = {\n    source: 'executor' | 'builder' | 'artifact' | 'check';\n    level: RunLogLevel;\n    message: string;\n    attemptId?: string;\n    check?: {\n        kind: string;\n        ok: boolean;\n    };\n    batch?: CheckBatch;\n}; /* resolves: packages/worker/src/run-records/types.ts:RunLogLevel, packages/worker/src/run-records/build-output.ts:CheckBatch */"
+		],
+		"packages/worker/src/run-records/build-output.ts:CheckBatch": [
+			"export type CheckBatch = {\n    kind: 'typecheck' | 'bundle';\n    index: number;\n    total: number;\n};"
+		],
+		"packages/worker/src/run-records/build-output.ts:StoredBuildEvent": [
+			"export type StoredBuildEvent = Pick<BuildEvent, 'seq' | 'at' | 'phase' | 'message'> & {\n    output_json: string | null;\n    output_lines: number | null;\n}; /* resolves: packages/worker/src/run-records/build-output.ts:BuildEvent */"
+		],
+		"packages/worker/src/run-records/build-progress.ts:BuildCheckContext": [
+			"export type BuildCheckContext = {\n    id: string;\n    checkRepo?: string;\n    rerunOf?: string;\n    gitRef?: string;\n};"
+		],
+		"packages/worker/src/run-records/build-uploads.ts:BuildUploadChange": [
+			"export type BuildUploadChange = {\n    type: 'start';\n    id: string;\n    origin: 'cli' | 'context';\n    packageId: string;\n    sourceId: string;\n    repo: string;\n    commit: string;\n    gitRef: string;\n    expiresAt: string;\n} | {\n    type: 'sealed' | 'failed';\n    id: string;\n} | {\n    type: 'provider';\n    id: string;\n    workflowId: string;\n    packageId: string;\n    sourceId: string;\n    commit: string;\n} | {\n    type: 'provider_done';\n    id: string;\n} | {\n    type: 'published';\n    id: string;\n    workflowId: string;\n};"
+		],
 		"packages/worker/src/run-records/execution-counts.ts:DurableExecutionCountSurface": [
 			"export type DurableExecutionCountSurface = (typeof durableExecutionCountSurfaces)[number]; /* resolves: typeof packages/worker/src/run-records/execution-counts.ts:durableExecutionCountSurfaces */"
 		],
@@ -3875,6 +3912,9 @@
 		"packages/worker/src/run-records/package-invocation-state.ts:PackageInvocationLedgerStatus": [
 			"export type PackageInvocationLedgerStatus = LifecycleStateOf<typeof packageInvocationState>; /* resolves: packages/shared/src/state-machine.ts:LifecycleStateOf, typeof packages/worker/src/run-records/package-invocation-state.ts:packageInvocationState */"
 		],
+		"packages/worker/src/run-records/run-log-do.ts:BuildEventRecord": [
+			"type BuildEventRecord = BuildEvent & {\n    workflowId: string | null;\n    uploadId?: string | null;\n    upload?: {\n        origin: string;\n        repo: string;\n        packageId: string;\n        sourceId: string;\n        commit: string;\n        progress: WorkflowProjectionProgress;\n        publishId: string | null;\n        expiresAt: string;\n        status: string;\n    };\n}; /* resolves: packages/worker/src/run-records/build-output.ts:BuildEvent, packages/worker/src/run-records/workflow-projection.ts:WorkflowProjectionProgress */"
+		],
 		"packages/worker/src/run-records/run-log-do.ts:BulkUpdateRunErrorTriageFilter": [
 			"export type BulkUpdateRunErrorTriageFilter = {\n    surface?: RunSurface | null;\n    packageId?: string | null;\n    jobId?: string | null;\n    name?: string | null;\n    errorName?: string | null;\n    errorMessage?: string | null;\n    errorTriage?: RunErrorTriageFilter | null;\n}; /* resolves: packages/worker/src/run-records/types.ts:RunSurface, packages/worker/src/run-records/types.ts:RunErrorTriageFilter */"
 		],
@@ -3888,7 +3928,7 @@
 			"type ExportRunsInput = {\n    pageSize: number;\n    startAfter?: string | null;\n};"
 		],
 		"packages/worker/src/run-records/run-log-do.ts:ExportRunsResult": [
-			"export type ExportRunsResult = {\n    runs: Array<RunRecord>;\n    logs: Array<RunRecordLog>;\n    packageInvocations: Array<PackageInvocationLedgerRecord>;\n    workflowProjections: Array<WorkflowProjectionRecord>;\n    jobRunObservability: Array<JobRunObservabilityRecord>;\n    packageRunSuccesses: Array<PackageRunSuccessRecord>;\n    activationMilestones: Array<ActivationMilestoneRecord>;\n    skillReads: Array<SkillReadEvent>;\n    nextStartAfter: string | null;\n    truncated: boolean;\n}; /* resolves: packages/worker/src/run-records/types.ts:RunRecord, packages/worker/src/run-records/types.ts:RunRecordLog, packages/worker/src/run-records/run-log-do.ts:PackageInvocationLedgerRecord, packages/worker/src/run-records/workflow-projection.ts:WorkflowProjectionRecord, packages/worker/src/run-records/job-run-observability.ts:JobRunObservabilityRecord, packages/worker/src/run-records/package-activation-state.ts:PackageRunSuccessRecord, packages/worker/src/run-records/package-activation-state.ts:ActivationMilestoneRecord, packages/worker/universal/skill-metrics.ts:SkillReadEvent */"
+			"export type ExportRunsResult = {\n    runs: Array<RunRecord>;\n    logs: Array<RunRecordLog>;\n    packageInvocations: Array<PackageInvocationLedgerRecord>;\n    workflowProjections: Array<WorkflowProjectionRecord>;\n    jobRunObservability: Array<JobRunObservabilityRecord>;\n    packageRunSuccesses: Array<PackageRunSuccessRecord>;\n    activationMilestones: Array<ActivationMilestoneRecord>;\n    skillReads: Array<SkillReadEvent>;\n    buildEvents: Array<BuildEventRecord>;\n    nextStartAfter: string | null;\n    truncated: boolean;\n}; /* resolves: packages/worker/src/run-records/types.ts:RunRecord, packages/worker/src/run-records/types.ts:RunRecordLog, packages/worker/src/run-records/run-log-do.ts:PackageInvocationLedgerRecord, packages/worker/src/run-records/workflow-projection.ts:WorkflowProjectionRecord, packages/worker/src/run-records/job-run-observability.ts:JobRunObservabilityRecord, packages/worker/src/run-records/package-activation-state.ts:PackageRunSuccessRecord, packages/worker/src/run-records/package-activation-state.ts:ActivationMilestoneRecord, packages/worker/universal/skill-metrics.ts:SkillReadEvent, packages/worker/src/run-records/run-log-do.ts:BuildEventRecord */"
 		],
 		"packages/worker/src/run-records/run-log-do.ts:ListRunsInput": [
 			"type ListRunsInput = {\n    includeChildRuns?: boolean;\n    surface?: RunSurface | null;\n    status?: RunStatus | null;\n    packageId?: string | null;\n    jobId?: string | null;\n    workflowId?: string | null;\n    name?: string | null;\n    since?: string | null;\n    until?: string | null;\n    errorTriage?: RunErrorTriageFilter | null;\n    startedByUserId?: string | null;\n    executionContextId?: string | null;\n    ranOn?: string | null;\n    limit: number;\n    cursor?: string | null;\n}; /* resolves: packages/worker/src/run-records/types.ts:RunSurface, packages/worker/src/run-records/run-state.ts:RunStatus, packages/worker/src/run-records/types.ts:RunErrorTriageFilter */"
@@ -4005,10 +4045,10 @@
 			"export type PackagePublishProjectionScope = {\n    bindingName: string;\n    packageId: string;\n    sourceId: string;\n    commit: string;\n};"
 		],
 		"packages/worker/src/run-records/workflow-projection.ts:WorkflowProjectionProgress": [
-			"export type WorkflowProjectionProgress = {\n    phase: string;\n    message: string;\n    done?: number;\n    total?: number;\n};"
+			"export type WorkflowProjectionProgress = {\n    phase: string;\n    checkRepo?: string;\n    rerunOf?: string;\n    gitRef?: string;\n    message: string;\n    done?: number;\n    total?: number;\n};"
 		],
 		"packages/worker/src/run-records/workflow-projection.ts:WorkflowProjectionRecord": [
-			"export type WorkflowProjectionRecord = {\n    id: string;\n    bindingName: string;\n    sourceType: WorkflowProjectionSourceType;\n    packageId: string | null;\n    kodyId: string | null;\n    sourceId: string | null;\n    workflowName: string;\n    exportName: string | null;\n    idempotencyKey: string;\n    runAt: string;\n    planDate: string | null;\n    status: string | null;\n    createdAt: string;\n    updatedAt: string;\n    completedAt: string | null;\n    lastError: string | null;\n    retryHint: string | null;\n    enqueuedCommit: string | null;\n    sourceRevision: WorkflowSourceRevisionPolicy | null;\n    progress: WorkflowProjectionProgress | null;\n}; /* resolves: packages/worker/src/run-records/workflow-projection.ts:WorkflowProjectionSourceType, packages/worker/src/run-records/workflow-projection.ts:WorkflowSourceRevisionPolicy, packages/worker/src/run-records/workflow-projection.ts:WorkflowProjectionProgress */"
+			"export type WorkflowProjectionRecord = {\n    isPackageBuild?: boolean;\n    id: string;\n    bindingName: string;\n    sourceType: WorkflowProjectionSourceType;\n    packageId: string | null;\n    kodyId: string | null;\n    sourceId: string | null;\n    workflowName: string;\n    exportName: string | null;\n    idempotencyKey: string;\n    runAt: string;\n    planDate: string | null;\n    status: string | null;\n    createdAt: string;\n    updatedAt: string;\n    completedAt: string | null;\n    lastError: string | null;\n    retryHint: string | null;\n    enqueuedCommit: string | null;\n    sourceRevision: WorkflowSourceRevisionPolicy | null;\n    progress: WorkflowProjectionProgress | null;\n}; /* resolves: packages/worker/src/run-records/workflow-projection.ts:WorkflowProjectionSourceType, packages/worker/src/run-records/workflow-projection.ts:WorkflowSourceRevisionPolicy, packages/worker/src/run-records/workflow-projection.ts:WorkflowProjectionProgress */"
 		],
 		"packages/worker/src/run-records/workflow-projection.ts:WorkflowProjectionReserveResult": [
 			"export type WorkflowProjectionReserveResult = {\n    skippedActivePublish?: true;\n    countBeforeReservation: number;\n    reserved: boolean;\n    inserted: boolean;\n    projection: WorkflowProjectionRecord;\n}; /* resolves: packages/worker/src/run-records/workflow-projection.ts:WorkflowProjectionRecord */"
@@ -4017,7 +4057,7 @@
 			"export type WorkflowProjectionSourceType = 'package' | 'inline';"
 		],
 		"packages/worker/src/run-records/workflow-projection.ts:WorkflowProjectionUpsertInput": [
-			"export type WorkflowProjectionUpsertInput = {\n    id: string;\n    bindingName: string;\n    sourceType: WorkflowProjectionSourceType;\n    packageId?: string | null;\n    kodyId?: string | null;\n    sourceId?: string | null;\n    workflowName: string;\n    exportName?: string | null;\n    idempotencyKey: string;\n    runAt: string;\n    planDate?: string | null;\n    status?: string | null;\n    createdAt?: string | null;\n    updatedAt?: string | null;\n    completedAt?: string | null;\n    lastError?: string | null;\n    retryHint?: string | null;\n    enqueuedCommit?: string | null;\n    sourceRevision?: WorkflowSourceRevisionPolicy | null;\n}; /* resolves: packages/worker/src/run-records/workflow-projection.ts:WorkflowProjectionSourceType, packages/worker/src/run-records/workflow-projection.ts:WorkflowSourceRevisionPolicy */"
+			"export type WorkflowProjectionUpsertInput = {\n    isPackageBuild?: boolean;\n    id: string;\n    bindingName: string;\n    sourceType: WorkflowProjectionSourceType;\n    packageId?: string | null;\n    kodyId?: string | null;\n    sourceId?: string | null;\n    workflowName: string;\n    exportName?: string | null;\n    idempotencyKey: string;\n    runAt: string;\n    planDate?: string | null;\n    status?: string | null;\n    createdAt?: string | null;\n    updatedAt?: string | null;\n    completedAt?: string | null;\n    lastError?: string | null;\n    retryHint?: string | null;\n    enqueuedCommit?: string | null;\n    sourceRevision?: WorkflowSourceRevisionPolicy | null;\n}; /* resolves: packages/worker/src/run-records/workflow-projection.ts:WorkflowProjectionSourceType, packages/worker/src/run-records/workflow-projection.ts:WorkflowSourceRevisionPolicy */"
 		],
 		"packages/worker/src/run-records/workflow-projection.ts:WorkflowSourceRevisionPolicy": [
 			"export type WorkflowSourceRevisionPolicy = (typeof workflowSourceRevisionPolicies)[number]; /* resolves: typeof packages/worker/src/run-records/workflow-projection.ts:workflowSourceRevisionPolicies */"
@@ -4123,6 +4163,9 @@
 		],
 		"packages/worker/universal/account-activity-filters.ts:AccountActivitySurfaceFilter": [
 			"export type AccountActivitySurfaceFilter = (typeof accountActivitySurfaceFilterValues)[number]; /* resolves: typeof packages/worker/universal/account-activity-filters.ts:accountActivitySurfaceFilterValues */"
+		],
+		"packages/worker/universal/builds.ts:BuildFilters": [
+			"export type BuildFilters = {\n    repo?: string;\n    before?: string;\n    after?: string;\n    q?: string;\n    state?: (typeof buildStates)[number];\n    kind?: (typeof buildKinds)[number];\n    period?: (typeof buildPeriods)[number];\n}; /* resolves: typeof packages/worker/universal/builds.ts:buildStates, typeof packages/worker/universal/builds.ts:buildKinds, typeof packages/worker/universal/builds.ts:buildPeriods */"
 		],
 		"packages/worker/universal/chat-inbox.ts:ChatRoomGlance": [
 			"export type ChatRoomGlance = {\n    inboxRevision?: number;\n    cursor?: number;\n    notificationMode?: ChatNotificationMode;\n    unreadCount: number;\n    latest: {\n        at: string;\n        author: string;\n        mine: boolean;\n        text: string;\n    } | null;\n}; /* resolves: packages/worker/universal/kody-chat.ts:ChatNotificationMode */"
@@ -4351,7 +4394,7 @@
 			"readonly [\"fs\", \"lan\"]"
 		],
 		"typeof packages/worker/src/execution-contexts/run-dispatch-state.ts:runDispatchState": [
-			"import(\"xstate\").StateMachine<import(\"xstate\").MachineContext, import(\"xstate\").InferEvents<{ readonly COMMIT: import(\"xstate\").TypeSchema<{}>; readonly ABORT: import(\"xstate\").TypeSchema<{}>; readonly REJECT: import(\"xstate\").TypeSchema<{}>; readonly SUCCEED: import(\"xstate\").TypeSchema<{}>; readonly FAIL: import(\"xstate\").TypeSchema<{}>; readonly CANCEL: import(\"xstate\").TypeSchema<{}>; readonly LOSE: import(\"xstate\").TypeSchema<{}>; readonly OFFER: import(\"xstate\").TypeSchema<{}>; }>, { [x: string]: import(\"xstate\").AnyActor; }, \"failed\" | \"aborted\" | \"rejected\" | \"committed\" | \"succeeded\" | \"cancelled\" | \"lost\" | \"dispatched\", string, unknown, undefined, { type: string; }, never, { input: undefined; } & { id: \"execution_context_runs.state\"; } & { initial: \"dispatched\"; } & { states: { readonly dispatched: { input: undefined; }; readonly committed: { input: undefined; }; readonly succeeded: { input: undefined; } & { type: \"final\"; }; readonly failed: { input: undefined; } & { type: \"final\"; }; readonly cancelled: { input: undefined; } & { type: \"final\"; }; readonly lost: { input: undefined; } & { type: \"final\"; }; readonly rejected: { input: undefined; }; readonly aborted: { input: undefined; }; }; } & { schemas: { events: Omit<{}, \"FAIL\" | \"REJECT\" | \"COMMIT\" | \"ABORT\" | \"SUCCEED\" | \"CANCEL\" | \"LOSE\" | \"OFFER\"> & { readonly COMMIT: import(\"xstate\").TypeSchema<{}>; readonly ABORT: import(\"xstate\").TypeSchema<{}>; readonly REJECT: import(\"xstate\").TypeSchema<{}>; readonly SUCCEED: import(\"xstate\").TypeSchema<{}>; readonly FAIL: import(\"xstate\").TypeSchema<{}>; readonly CANCEL: import(\"xstate\").TypeSchema<{}>; readonly LOSE: import(\"xstate\").TypeSchema<{}>; readonly OFFER: import(\"xstate\").TypeSchema<{}>; }; }; }, {}, {}, {}, {}, never, never> & { readonly id: \"execution_context_runs.state\"; readonly version: undefined; }"
+			"import(\"xstate\").StateMachine<import(\"xstate\").MachineContext, import(\"xstate\").InferEvents<{ readonly COMMIT: import(\"xstate\").TypeSchema<{}>; readonly ABORT: import(\"xstate\").TypeSchema<{}>; readonly REJECT: import(\"xstate\").TypeSchema<{}>; readonly SUCCEED: import(\"xstate\").TypeSchema<{}>; readonly FAIL: import(\"xstate\").TypeSchema<{}>; readonly CANCEL: import(\"xstate\").TypeSchema<{}>; readonly LOSE: import(\"xstate\").TypeSchema<{}>; readonly OFFER: import(\"xstate\").TypeSchema<{}>; }>, { [x: string]: import(\"xstate\").AnyActor; }, \"failed\" | \"aborted\" | \"rejected\" | \"cancelled\" | \"committed\" | \"succeeded\" | \"lost\" | \"dispatched\", string, unknown, undefined, { type: string; }, never, { input: undefined; } & { id: \"execution_context_runs.state\"; } & { initial: \"dispatched\"; } & { states: { readonly dispatched: { input: undefined; }; readonly committed: { input: undefined; }; readonly succeeded: { input: undefined; } & { type: \"final\"; }; readonly failed: { input: undefined; } & { type: \"final\"; }; readonly cancelled: { input: undefined; } & { type: \"final\"; }; readonly lost: { input: undefined; } & { type: \"final\"; }; readonly rejected: { input: undefined; }; readonly aborted: { input: undefined; }; }; } & { schemas: { events: Omit<{}, \"FAIL\" | \"REJECT\" | \"COMMIT\" | \"ABORT\" | \"SUCCEED\" | \"CANCEL\" | \"LOSE\" | \"OFFER\"> & { readonly COMMIT: import(\"xstate\").TypeSchema<{}>; readonly ABORT: import(\"xstate\").TypeSchema<{}>; readonly REJECT: import(\"xstate\").TypeSchema<{}>; readonly SUCCEED: import(\"xstate\").TypeSchema<{}>; readonly FAIL: import(\"xstate\").TypeSchema<{}>; readonly CANCEL: import(\"xstate\").TypeSchema<{}>; readonly LOSE: import(\"xstate\").TypeSchema<{}>; readonly OFFER: import(\"xstate\").TypeSchema<{}>; }; }; }, {}, {}, {}, {}, never, never> & { readonly id: \"execution_context_runs.state\"; readonly version: undefined; }"
 		],
 		"typeof packages/worker/src/execution-contexts/run-packages.ts:mergeRunPackages": [
 			"(current: ExecutionContextRunPackages | undefined, served: { entryPackageIds: Array<string>; packageIds: Array<string>; firstBundleMissingDependencyIds?: ExecutionContextRunPackages[\"firstBundleMissingDependencyIds\"]; }) => ExecutionContextRunPackages"
@@ -4448,6 +4491,15 @@
 		],
 		"typeof packages/worker/universal/account-activity-filters.ts:accountActivitySurfaceFilterValues": [
 			"readonly [\"all\", \"execute\", \"export\", \"subscription\", \"app_fetch\", \"app_realtime\", \"job\", \"workflow\", \"webhook\"]"
+		],
+		"typeof packages/worker/universal/builds.ts:buildKinds": [
+			"readonly [\"Check\", \"Push\", \"Publish\", \"Local\", \"Context\"]"
+		],
+		"typeof packages/worker/universal/builds.ts:buildPeriods": [
+			"readonly [\"24h\", \"7d\", \"30d\"]"
+		],
+		"typeof packages/worker/universal/builds.ts:buildStates": [
+			"readonly [\"active\", \"failed\", \"passed\", \"approval\", \"cancelled\", \"skipped\", \"finished\"]"
 		],
 		"typeof packages/worker/universal/chat-protocol.ts:chatUploadInput": [
 			"z.ZodObject<{ room_id: z.ZodString; upload_id: z.ZodString; name: z.ZodString; media_type: z.ZodString; offset: z.ZodNumber; content: z.ZodString; final: z.ZodBoolean; }, z.core.$strip>"
