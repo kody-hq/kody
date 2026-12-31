@@ -1,16 +1,16 @@
 /** @jsxImportSource @emotion/react */
 import { spacing } from '#universal/styles/tokens.ts'
 import { Button } from '../components/button.tsx'
-import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { loadOrgRepositories } from '#start/server/org-management'
 import {
 	AccountManagementShell,
 	AccountPageHeader,
 } from '../pages/account-management-components.tsx'
+import { RepositoryTabs } from '../pages/repository-tabs.tsx'
 import { ProfileRoute } from '../pages/profile.tsx'
 import { OpenMergeRequests } from '../pages/workspace-open-merge-requests.tsx'
-import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
 import { routes } from '#universal/routes.ts'
 const pageQuery = createPageQuery('loadOrgRepositories', loadOrgRepositories, {
 	restartPendingReads: true,
@@ -62,12 +62,9 @@ function Page() {
 	const { data } = usePageQuery(pageQuery(actorKey, pageQueryInput))
 	const href = pageLocation.href
 	const { orgSlug } = Route.useParams()
-	const navigate = useNavigate()
-	const activeTab =
-		new URLSearchParams(pageLocation.searchStr).get('tab') ===
-		'open-merge-requests'
-			? 'open-merge-requests'
-			: 'repositories'
+	const params = new URLSearchParams(pageLocation.searchStr)
+	const tab = params.get('tab')
+	const activeTab = tab === 'open-merge-requests' ? tab : 'repositories'
 	const requests = data.openMergeRequests ?? []
 	const openMergeRequestCounts = new Map<string, number>()
 	for (const { kodyId } of requests) {
@@ -104,49 +101,28 @@ function Page() {
 					</>
 				}
 			/>
-			<Tabs
-				variant="underline"
-				activeTab={activeTab}
-				onActiveTabChange={(tab) => {
-					if (tab === activeTab) return
-					void navigate({
-						to: pageLocation.pathname,
-						search: {
-							...pageLocation.search,
-							tab: tab === 'repositories' ? undefined : tab,
-						},
-						resetScroll: false,
-					})
-				}}
+			<RepositoryTabs
+				orgSlug={orgSlug}
+				active={activeTab}
+				search={pageLocation.search}
 			>
-				<TabList aria-label="Repository views">
-					<Tab name="repositories">Repositories</Tab>
-					<Tab name="open-merge-requests">Open Merge Requests</Tab>
-				</TabList>
-				<TabPanel name="repositories">
-					<div css={{ paddingTop: spacing.md }}>
-						{activeTab === 'repositories' ? (
-							<ProfileRoute
-								data={data}
-								repositoryCountsOrg={orgSlug}
-								openMergeRequestCounts={openMergeRequestCounts}
-								currentHref={href}
-								basePath={pageLocation.pathname}
-							/>
-						) : null}
-					</div>
-				</TabPanel>
-				<TabPanel name="open-merge-requests">
-					<div css={{ paddingTop: spacing.md }}>
-						{activeTab === 'open-merge-requests' ? (
-							<OpenMergeRequests
-								username={data.profile.username}
-								requests={requests}
-							/>
-						) : null}
-					</div>
-				</TabPanel>
-			</Tabs>
+				<div css={{ paddingTop: spacing.md }}>
+					{activeTab === 'repositories' ? (
+						<ProfileRoute
+							data={data}
+							repositoryCountsOrg={orgSlug}
+							openMergeRequestCounts={openMergeRequestCounts}
+							currentHref={href}
+							basePath={pageLocation.pathname}
+						/>
+					) : (
+						<OpenMergeRequests
+							username={data.profile.username}
+							requests={requests}
+						/>
+					)}
+				</div>
+			</RepositoryTabs>
 		</AccountManagementShell>
 	)
 }

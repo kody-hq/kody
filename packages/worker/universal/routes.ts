@@ -337,6 +337,14 @@ export const routes = {
 		href: (params: { orgSlug: string | number }) =>
 			`/@${segment(params.orgSlug)}/-/repositories`,
 	},
+	orgBuilds: {
+		href: (params: { orgSlug: string | number }) =>
+			`/@${segment(params.orgSlug)}/-/repositories/builds`,
+	},
+	orgBuild: {
+		href: (params: { orgSlug: string | number; buildId: string | number }) =>
+			`/@${segment(params.orgSlug)}/-/repositories/builds/${segment(params.buildId)}`,
+	},
 	orgRepositoryNew: {
 		href: (params: { orgSlug: string | number }) =>
 			`/@${segment(params.orgSlug)}/-/repositories/new`,

@@ -37,6 +37,7 @@ import {
 	underlineLinkTabsCss,
 } from '#universal/styles/style-primitives.ts'
 import { orgResourcePath } from '#universal/org-pages.ts'
+import { buildsHref } from '#universal/builds.ts'
 import { routes } from '#universal/routes.ts'
 import { withInstallOrg } from '#universal/community-search.ts'
 import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
@@ -57,8 +58,8 @@ function renderPackageRepoNav(input: {
 	kodyId: string
 	filesHref: string
 	viewerCanManage: boolean
-	/** Saved packages the viewer's org owns: credential and trigger tabs. */
-	showCredentialTabs: boolean
+	/** Saved packages the viewer's org owns: build, credential and trigger tabs. */
+	showOwnerPackageTabs: boolean
 	openMergeRequestCount?: number
 	/** Saved packages the viewer may manage access to (`package:manage_access`). */
 	showCollaboratorsTab: boolean
@@ -131,7 +132,16 @@ function renderPackageRepoNav(input: {
 					) : null}
 				</SiteLink>
 			) : null}
-			{input.showCredentialTabs
+			{input.showOwnerPackageTabs ? (
+				<SiteLink
+					href={buildsHref(input.username, { repo: input.kodyId })}
+					data-testid="package-repo-nav-builds"
+					css={underlineLinkTabCss}
+				>
+					Builds
+				</SiteLink>
+			) : null}
+			{input.showOwnerPackageTabs
 				? packageCredentialsTabs.map((tab) => (
 						<SiteLink
 							key={tab}
@@ -282,7 +292,7 @@ function PackageRepoChrome(input: PackageRepoHeaderProps) {
 		filesHref,
 		installOrg: input.installOrg,
 		viewerCanManage: input.viewerCanManage,
-		showCredentialTabs: input.viewerIsOwner && hasPackage,
+		showOwnerPackageTabs: input.viewerIsOwner && hasPackage,
 		openMergeRequestCount: input.openMergeRequestCount,
 		showCollaboratorsTab: input.viewerCanManageAccess === true && hasPackage,
 		showConnectedPeopleTab:

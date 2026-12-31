@@ -22,6 +22,7 @@ type AccountWorkflowSourceType = 'package' | 'inline'
 export type AccountWorkflowRunStatus = WorkflowRunStatus
 
 type AccountWorkflowListItem = {
+	isPackageBuild?: boolean
 	id: string
 	sourceType: AccountWorkflowSourceType
 	packageId: string | null
@@ -97,6 +98,7 @@ export function readAccountWorkflowsSelectedWorkflowId(
 function toListItem(workflow: WorkflowRunInspection): AccountWorkflowListItem {
 	return {
 		id: workflow.id,
+		...(workflow.isPackageBuild ? { isPackageBuild: true } : {}),
 		sourceType: workflow.sourceType,
 		packageId: workflow.packageId,
 		kodyId: workflow.kodyId,
@@ -177,6 +179,7 @@ export async function loadAccountWorkflowDetail(input: {
 	if (!projection) return null
 	return {
 		id: projection.id,
+		...(projection.isPackageBuild ? { isPackageBuild: true } : {}),
 		sourceType: projection.sourceType,
 		packageId: projection.packageId,
 		kodyId: projection.kodyId,

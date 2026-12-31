@@ -5,6 +5,11 @@ import {
 	readHopTransportTiming,
 	type CapabilityProxyRequestInit,
 } from '../capability-proxy.js'
+import {
+	contextBuildOutput,
+	type BuilderLine,
+	type SendBuildLog,
+} from './build-output.js'
 import { isConnectTimeoutError } from '../network-error.js'
 import type { HostCommandFinished, HostCommands } from './host-commands.js'
 import { type EffectiveFs, emptyEffectiveFs, fsFeatures } from './fs-access.js'
@@ -57,6 +62,7 @@ import {
 
 export type ContextRunExecutor = (input: {
 	request: EcpRunRequestBody
+	onBuildLog?: BuilderLine
 	fetchFn: typeof fetch
 	signal: AbortSignal
 	hostCommands?: HostCommands
@@ -751,6 +757,8 @@ type DaemonRunState = {
 	grantFs: Array<{ path: string; mode: string }>
 	/** Sends a queued result over the live connection; null between sockets. */
 	report: ((runId: string) => void) | null
+	buildLogs: Map<string, ReturnType<typeof contextBuildOutput>>
+	sendBuildLog: SendBuildLog | null
 	/** Connections Kody welcomed so far. */
 	welcomes: number
 	/** Runs at once, from the grant's `limits.maxConcurrent` (the online config). */
@@ -765,6 +773,8 @@ function daemonRunState(): DaemonRunState {
 		hostFs: emptyEffectiveFs,
 		grantFs: [],
 		report: null,
+		buildLogs: new Map(),
+		sendBuildLog: null,
 		welcomes: 0,
 		maxConcurrent: ecpDefaultGrant.limits.maxConcurrent,
 	}
@@ -773,7 +783,10 @@ function daemonRunState(): DaemonRunState {
 /** Drops results Kody has already ended as lost; returns how many remain. */
 function pruneResults(state: DaemonRunState, now = Date.now()) {
 	for (const [runId, result] of state.results) {
-		if (result.expiresAt <= now) state.results.delete(runId)
+		if (result.expiresAt <= now) {
+			state.results.delete(runId)
+			state.buildLogs.delete(runId)
+		}
 	}
 	return state.results.size
 }
@@ -971,6 +984,14 @@ export async function runDaemonConnection(
 	let closeSocket = (_code: number, _reason: string) => {}
 	// A failed send already ends this connection, and the result stays
 	// queued until Kody acks it, so the next hello carries it over.
+	const sendBuildLog: SendBuildLog = (runId, offset, lines, upload) => {
+		void send('run.log', {
+			runId,
+			offset,
+			lines,
+			...(upload ? { upload } : {}),
+		}).catch(() => {})
+	}
 	const reportResult = (runId: string) => {
 		const result = state.results.get(runId)
 		if (!result) return
@@ -1022,6 +1043,16 @@ export async function runDaemonConnection(
 			daemonMs: Date.now() - committedAt,
 		})
 		state.executing.set(run.request.runId, run)
+		const { runId, source } = run.request
+		const output =
+			source.kind === 'publish-build' &&
+			source.streamOutput &&
+			!run.request.sharedRun
+				? contextBuildOutput(runId, source, (...args) =>
+						state.sendBuildLog?.(...args),
+					)
+				: null
+		if (output) state.buildLogs.set(runId, output)
 		let result: Awaited<ReturnType<ContextRunExecutor>>
 		try {
 			if (input.fs) state.hostFs = await effectiveFsNow()
@@ -1030,6 +1061,7 @@ export async function runDaemonConnection(
 			const operatorRun = run.request.sharedRun !== true
 			result = await input.execute({
 				request: run.request,
+				...(output ? { onBuildLog: output.line } : {}),
 				// A getter, so a grant.update or policy change narrows runs already in flight.
 				...(input.fs && operatorRun ? { hostFs: () => state.hostFs } : {}),
 				signal: run.abort.signal,
@@ -1059,6 +1091,7 @@ export async function runDaemonConnection(
 			clearTimeout(timer)
 			state.executing.delete(run.request.runId)
 		}
+		output?.finish(result.isError)
 		const endedAt = Date.now()
 		const { timing: executorTiming, ...outcome } = result
 		const resultBytes = new TextEncoder().encode(
@@ -1146,6 +1179,8 @@ export async function runDaemonConnection(
 				})
 				if (!connectionEnded) {
 					input.hostCommands?.setReporter(reporter)
+					state.sendBuildLog = sendBuildLog
+					for (const log of state.buildLogs.values()) log.replay()
 					state.report = reportResult
 					for (const queued of state.results.keys()) reportResult(queued)
 				}
@@ -1154,6 +1189,7 @@ export async function runDaemonConnection(
 			case 'run.result.ack': {
 				const recording = state.results.get(runId)?.recording
 				state.results.delete(runId)
+				state.buildLogs.delete(runId)
 				if (recording) {
 					uploadingRecordings++
 					recordings = recordings
@@ -1411,6 +1447,7 @@ export async function runDaemonConnection(
 			input.signal?.removeEventListener('abort', shutdown)
 			input.drainSignal?.removeEventListener('abort', drain)
 			if (state.report === reportResult) state.report = null
+			if (state.sendBuildLog === sendBuildLog) state.sendBuildLog = null
 			// Kody ends uncommitted runs itself. Committed ones keep running for
 			// the next connection unless nothing will carry them over.
 			for (const run of runs.values()) {

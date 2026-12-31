@@ -1,3 +1,4 @@
+import type { BuildCheckContext } from '#worker/run-records/build-progress.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
@@ -348,6 +349,7 @@ export function createPublishSnapshotCheckWorkspace(
 }
 
 export type PublishWorkChecksInput = {
+	build?: BuildCheckContext
 	/** Paths relative to the staged tree root (repo-relative). */
 	manifestPath: string
 	sourceRoot: string
@@ -569,6 +571,11 @@ export function createInlinePublishHeavyWork(input: {
 				throw new Error('Publish checks need the owning user id.')
 			}
 			const phaseTimings: PublishPhaseTimings = {}
+			const reporter = checksInput.build
+				? (
+						await import('#worker/run-records/build-progress.ts')
+					).buildCheckReporter(env, input.userId, checksInput.build)
+				: null
 			const common = {
 				workspace,
 				externalAssetDirectory: checksInput.externalAssetDirectory,
@@ -582,7 +589,18 @@ export function createInlinePublishHeavyWork(input: {
 					? { expectedPackageScope: checksInput.expectedPackageScope }
 					: {}),
 				phaseTimings,
-				...(input.onStep ? { onStep: input.onStep } : {}),
+				...(reporter
+					? {
+							onStep: async (step: RepoCheckStep) => {
+								await Promise.all([input.onStep?.(step), reporter.step(step)])
+							},
+							onCheckBatch: reporter.batch,
+							onCheckTask: reporter.task,
+							onCheckResults: reporter.results,
+						}
+					: input.onStep
+						? { onStep: input.onStep }
+						: {}),
 				...(input.kodyIgnoredDeclarationFiles?.length
 					? { kodyIgnoredDeclarationFiles: input.kodyIgnoredDeclarationFiles }
 					: {}),
@@ -607,6 +625,7 @@ export function createInlinePublishHeavyWork(input: {
 								? { requirePackageDocs: false }
 								: {}),
 						})
+			await reporter?.results(checks.results)
 			return {
 				ok: checks.ok,
 				results: checks.results,
@@ -1180,6 +1199,7 @@ export function createInlinePublishWorkRunner(input: {
 
 /** {@link PublishHeavyWork} whose every step goes through `runner`. */
 export function bindPublishHeavyWork(input: {
+	build?: BuildCheckContext
 	runner: PublishWorkRunner
 	stagingKey: string
 	userId: OwnerId
@@ -1191,7 +1211,9 @@ export function bindPublishHeavyWork(input: {
 				op: 'checks',
 				stagingKey,
 				userId,
-				input: checksInput,
+				input: input.build
+					? { ...checksInput, build: input.build }
+					: checksInput,
 			}),
 		loadNotices: async (noticesInput) =>
 			await runner.run({

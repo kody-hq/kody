@@ -823,6 +823,42 @@ export async function getSavedPackageBySourceId(
 	return row ? mapSavedPackageRow(row) : null
 }
 
+/** Check live source ownership for a page without loading manifests. */
+export async function listBuildBindings(
+	db: D1Database,
+	userId: OwnerId,
+	ids: ReadonlyArray<string>,
+) {
+	const packageIds = [...new Set(ids)]
+	if (!packageIds.length)
+		return new Map<string, { source_id: string; locked_at: string | null }>()
+	const rows = await allInChunks<
+		{ id: string; source_id: string; locked_at: string | null },
+		string
+	>(db, packageIds, maxSqlBindingsPerChunk - 1, (chunk) =>
+		db
+			.prepare(`SELECT id,source_id,locked_at FROM saved_packages
+			 WHERE user_id = ? AND id IN (${chunk.map(() => '?').join(',')})${andLiveDeletedAtSql()}`)
+			.bind(userId, ...chunk),
+	)
+	return new Map(rows.map((row) => [row.id, row]))
+}
+
+/** Only fetch names for the on-demand build picker. */
+export async function listCheckableRepositories(
+	db: D1Database,
+	userId: OwnerId,
+) {
+	const rows = await db
+		.prepare(
+			`SELECT kody_id FROM saved_packages WHERE user_id = ? AND locked_at IS NULL${andLiveDeletedAtSql()}
+		ORDER BY kody_id`,
+		)
+		.bind(userId)
+		.all<{ kody_id: string }>()
+	return rows.results.map((row) => row.kody_id)
+}
+
 export async function listSavedPackagesByUserId(
 	db: D1Database,
 	input: {

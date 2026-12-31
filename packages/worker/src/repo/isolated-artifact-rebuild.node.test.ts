@@ -324,8 +324,13 @@ function buildCheckHarness() {
 		build: (
 			targets: Array<PublishedPackageArtifactBuildTarget>,
 			reuseSource?: { id: string; manifest_path: string; source_root: string },
+			onChunkDone?: (progress: {
+				done: number
+				total: number
+			}) => Promise<void>,
 		) =>
 			runPackageCheckArtifactBuild({
+				onChunkDone,
 				runner,
 				stagingKey: 'staging-key',
 				stagingTtlSeconds: 120,
@@ -340,6 +345,15 @@ function buildCheckHarness() {
 			}),
 	}
 }
+
+test('a stalled progress observer does not block artifact builds', async () => {
+	const { build, target } = buildCheckHarness()
+	const progress = vi.fn(() => new Promise<void>(() => {}))
+	await expect(build([target], undefined, progress)).resolves.toMatchObject({
+		ok: true,
+	})
+	expect(progress.mock.calls).toHaveLength(2)
+})
 
 test('targets that build the same bundle share one isolate chunk', async () => {
 	const { chunkArtifactTargetsPerIsolate, isolatedArtifactRebuildChunkSize } =

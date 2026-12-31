@@ -38,6 +38,7 @@ import {
 } from '#worker/publish-offload/store.ts'
 import { publishBuilderVersion } from '#worker/publish-offload/types.ts'
 import { deployedPublishBuilderDigest } from '#worker/publish-offload/builder-artifact.ts'
+import { reportBuildUpload } from '#worker/run-records/build-progress.ts'
 import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
 import { resolveOwnedPackageSource } from './resolve-package-source.ts'
 
@@ -117,6 +118,7 @@ const outputSchema = z.toJSONSchema(
 		commit: z.string(),
 		origin: z.enum(['cli', 'context']),
 		status: z.enum(['uploading', 'sealed']),
+		stream_output: z.boolean().optional(),
 		upload_ticket: z
 			.string()
 			.optional()
@@ -194,7 +196,7 @@ async function createBuild(
 		() => resolvePackageOwnerContext(ctx.env, { user, request }),
 	)
 	const nameInput = args.name?.trim() || undefined
-	const { packageId, userId, name, source } = await withDeadline(
+	const { packageId, userId, kodyId, name, source } = await withDeadline(
 		{ label: 'package_source.resolve', timeoutMs: outboundTimeoutMs.d1 },
 		() =>
 			resolveOwnedPackageSource({
@@ -254,6 +256,19 @@ async function createBuild(
 		commit: head.commit,
 		origin: args.origin,
 	})
+	const stream =
+		!args.assets_only &&
+		(await reportBuildUpload(ctx.env, userId, {
+			type: 'start',
+			id: created.buildId,
+			origin: args.origin,
+			packageId,
+			sourceId: source.id,
+			repo: kodyId,
+			commit: head.commit,
+			gitRef: 'refs/heads/' + head.branch,
+			expiresAt: created.expiresAt,
+		}))
 	const builderDigest = deployedPublishBuilderDigest()
 	const common = {
 		build_id: created.buildId,
@@ -276,23 +291,35 @@ async function createBuild(
 			...common,
 			status: 'uploading' as const,
 			upload_ticket: created.ticket,
+			...(stream ? { stream_output: true } : {}),
 		}
 	}
-	const dispatched = await dispatchContextPublishBuild({
-		env: ctx.env,
-		callerContext: ctx.callerContext,
-		request,
-		buildId: created.buildId,
-		ticket: created.ticket,
-		uploadPath: common.upload_path,
-		packageId,
-		packageName: name,
-		repoId: source.repo_id,
-		commit: head.commit,
-		sourceRoot: source.source_root,
-		manifestPath: source.manifest_path,
-		context: args.context ?? null,
-	})
+	let dispatched
+	try {
+		dispatched = await dispatchContextPublishBuild({
+			...(stream ? { buildWorkflowId: created.buildId } : {}),
+			env: ctx.env,
+			callerContext: ctx.callerContext,
+			request,
+			buildId: created.buildId,
+			ticket: created.ticket,
+			uploadPath: common.upload_path,
+			packageId,
+			packageName: name,
+			repoId: source.repo_id,
+			commit: head.commit,
+			sourceRoot: source.source_root,
+			manifestPath: source.manifest_path,
+			context: args.context ?? null,
+		})
+	} finally {
+		// A timed-out start may already have committed in RunLog.
+		if (!args.assets_only)
+			await reportBuildUpload(ctx.env, userId, {
+				type: dispatched?.kind === 'context' ? 'sealed' : 'failed',
+				id: created.buildId,
+			})
+	}
 	if (dispatched.kind === 'cloud') {
 		return failed({ kind: 'no_context_took_build' })
 	}

@@ -553,6 +553,7 @@ export async function routeExecute(input: {
 	 * picks or params, and it gets the publish-build limits.
 	 */
 	publishBuild?: {
+		workflowId?: string
 		loadSource: () => Promise<EcpPublishBuildSource>
 		limits: { timeoutMs: number; memoryMb: number }
 	} | null
@@ -818,6 +819,9 @@ export async function routeExecute(input: {
 			timeoutMs: effectiveTimeoutMs,
 			surfaceTimeoutMs,
 			...(input.workflowStep ? { workflowStep: true } : {}),
+			...(input.publishBuild?.workflowId && !sharedRun
+				? { buildWorkflowId: input.publishBuild.workflowId }
+				: {}),
 			sharedRun,
 			credentials: credentialCallMapToJson(input.credentials),
 			...(input.automationHandler

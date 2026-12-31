@@ -1,3 +1,4 @@
+import type { BuildCheckContext } from '#worker/run-records/build-progress.ts'
 import type { PublisherAssets } from '#worker/publish-offload/asset-upload.ts'
 import { meterSessionWrites } from '#worker/usage/write-scope.ts'
 import type {
@@ -360,6 +361,7 @@ type RepoSessionPublishInput = {
 }
 
 type RepoExternalRefPublishInput = {
+	build?: BuildCheckContext
 	sessionId: string
 	sourceId: string
 	userId: OwnerId
@@ -5659,6 +5661,7 @@ class RepoSessionBase extends DurableObject<Env> {
 	 * calls this so a failing commit shows its failures before Promote.
 	 */
 	async checkExternalRef(input: {
+		build?: BuildCheckContext
 		sourceId: string
 		userId: OwnerId
 		commit: string
@@ -5683,6 +5686,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		})
 		try {
 			const checks = await bindPublishHeavyWork({
+				build: input.build,
 				runner,
 				stagingKey: cloned.stagingKey,
 				userId: input.userId,
@@ -5847,6 +5851,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			Object.assign(phaseTimings, cloned.phaseTimings)
 			const runId = crypto.randomUUID()
 			const work = bindPublishHeavyWork({
+				build: input.build,
 				runner,
 				stagingKey: cloned.stagingKey,
 				userId: input.userId,
@@ -5885,7 +5890,20 @@ class RepoSessionBase extends DurableObject<Env> {
 				publisherRequest: input.publisherRequest ?? null,
 				phaseTimings,
 				onCheckStep: recordCheckStep,
-				onChecksStatus: input.onChecksStatus,
+				onChecksStatus: input.build
+					? async (status) => {
+							await input.onChecksStatus?.(status)
+							if (status === 'passed' && input.build) {
+								const { buildCheckReporter } =
+									await import('#worker/run-records/build-progress.ts')
+								await buildCheckReporter(
+									this.env,
+									input.userId,
+									input.build,
+								).publish()
+							}
+						}
+					: input.onChecksStatus,
 				...(input.deferBundleCheckToRebuild
 					? { deferBundleCheckToRebuild: true }
 					: {}),

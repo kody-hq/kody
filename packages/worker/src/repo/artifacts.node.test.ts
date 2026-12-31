@@ -32,6 +32,7 @@ const {
 	parseArtifactTokenSecret,
 	resolveArtifactDefaultBranchHead,
 	resolveArtifactSourceHead,
+	listArtifactSourceNamedRefs,
 	resolveArtifactSourceNamedRef,
 	resolveArtifactSourceRepo,
 	resolveExistingArtifactSourceRepo,
@@ -483,8 +484,11 @@ test('named source refs resolve exactly and exclude internal branches', async ()
 	gitMocks.listServerRefs.mockResolvedValue([
 		{ ref: 'refs/heads/release', oid: 'release-head' },
 		{ ref: 'refs/heads/sessions/current', oid: 'session-head' },
+		{ ref: 'refs/kody/internal', oid: 'internal-head' },
 		{ ref: 'refs/heads/kody-source-repair', oid: 'repair-head' },
+		{ ref: 'refs/tags/release', oid: 'same-name-tag' },
 		{ ref: 'refs/tags/v1', oid: 'tag-object', peeled: 'tag-commit' },
+		{ ref: 'refs/tags/v1^{}', oid: 'tag-commit' },
 		{ ref: 'refs/tags/v2', oid: 'lightweight-commit' },
 	])
 	const env = {
@@ -502,8 +506,15 @@ test('named source refs resolve exactly and exclude internal branches', async ()
 			),
 		},
 	} as unknown as Env
+	await expect(listArtifactSourceNamedRefs(env, 'repo-1')).resolves.toEqual([
+		{ ref: 'refs/heads/release', commit: 'release-head' },
+		{ ref: 'refs/tags/release', commit: 'same-name-tag' },
+		{ ref: 'refs/tags/v1', commit: 'tag-commit' },
+		{ ref: 'refs/tags/v2', commit: 'lightweight-commit' },
+	])
 	for (const [name, expected] of [
 		['release', 'release-head'],
+		['refs/tags/release', 'same-name-tag'],
 		['v1', 'tag-commit'],
 		['v2', 'lightweight-commit'],
 		['rel', null],

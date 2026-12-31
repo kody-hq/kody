@@ -48,6 +48,7 @@ export function parseWorkflowProjectionSourceRevision(
 }
 
 export type WorkflowProjectionRecord = {
+	isPackageBuild?: boolean
 	id: string
 	bindingName: string
 	sourceType: WorkflowProjectionSourceType
@@ -76,6 +77,11 @@ export type WorkflowProjectionRecord = {
 /** Where a running workflow is: a phase and, when it is chunked, how far. */
 export type WorkflowProjectionProgress = {
 	phase: string
+	/** An uploaded check resolves its repository only after reading the manifest. */
+	checkRepo?: string
+	rerunOf?: string
+	/** Full branch or tag name when the check was requested. */
+	gitRef?: string
 	message: string
 	done?: number
 	total?: number
@@ -91,6 +97,13 @@ export function parseWorkflowProjectionProgress(
 			return null
 		return {
 			phase: parsed.phase,
+			...(typeof parsed.checkRepo === 'string'
+				? { checkRepo: parsed.checkRepo }
+				: {}),
+			...(typeof parsed.rerunOf === 'string'
+				? { rerunOf: parsed.rerunOf }
+				: {}),
+			...(typeof parsed.gitRef === 'string' ? { gitRef: parsed.gitRef } : {}),
 			message: parsed.message,
 			...(typeof parsed.done === 'number' ? { done: parsed.done } : {}),
 			...(typeof parsed.total === 'number' ? { total: parsed.total } : {}),
@@ -101,6 +114,8 @@ export function parseWorkflowProjectionProgress(
 }
 
 export type WorkflowProjectionUpsertInput = {
+	/** Insert-only. Absent on older records, before built-in dispatches were tagged. */
+	isPackageBuild?: boolean
 	id: string
 	bindingName: string
 	sourceType: WorkflowProjectionSourceType

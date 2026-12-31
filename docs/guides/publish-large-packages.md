@@ -12,6 +12,19 @@ category: platform
 
 # Publish packages too big for Kody cloud
 
+## Watch a build
+
+Open **Repositories → Builds** and find the commit. Select **Local** or
+**Context** for a build started with `--build`. For a build routed by Kody, open
+**Publish**. With `job:read`, select **Executor** to follow the builder's
+console, targets and upload progress. Update the CLI on the publishing machine
+and the daemon on the execution context to send live output.
+
+Kody records the builder's output, including package install and asset script
+output on a context. Keep secrets out of build scripts' output. The CLI and
+daemon send up to 1,024 entries or 262,144 characters per build. The build log
+marks the cutoff. Live output expires after one day.
+
 ## Keep your build inputs in Git
 
 Keep originals such as artwork, test fixtures, and design files in the repo.

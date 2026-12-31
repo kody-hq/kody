@@ -124,20 +124,28 @@ function registryWith(capability: {
 	} as unknown as CapabilityRegistry
 }
 
-const secretSetRegistry = () =>
+const secretSetRegistry = (
+	name = 'secretSet',
+	handler: Parameters<typeof registryWith>[0]['handler'] = async (args) => ({
+		name: args.name,
+	}),
+) =>
 	registryWith({
-		name: 'secretSet',
+		name,
 		domain: 'secrets',
 		description: 'Store a secret.',
 		readOnly: false,
 		idempotent: false,
-		inputSchema: {
-			type: 'object',
-			properties: { name: { type: 'string' }, value: { type: 'string' } },
-			required: ['name', 'value'],
-		},
+		inputSchema:
+			name === 'secretSetMany'
+				? { type: 'object', required: ['secrets'] }
+				: {
+						type: 'object',
+						properties: { name: { type: 'string' }, value: { type: 'string' } },
+						required: ['name', 'value'],
+					},
 		outputSchema: { type: 'object', properties: { name: { type: 'string' } } },
-		handler: async (args) => ({ name: args.name }),
+		handler,
 	})
 
 const meCaller = () =>
@@ -774,6 +782,81 @@ export default async function run() {
 	expect(sanitized.errorResult.cause).toBe(sanitized.errorResult)
 	expect(result.logs).toEqual(['[REDACTED SECRET] log'])
 })
+
+test.each(['secretSet', 'secretSetMany'])(
+	'%s accepts a lone surrogate without a console observer',
+	async (name) => {
+		silenceIncidentalRuntimeWarnings()
+		const entry = { name: 'example', value: '\uD800' }
+		const args = name === 'secretSet' ? entry : { secrets: [entry] }
+		const handler = vi.fn(async () => ({}))
+		const capabilityRegistry = secretSetRegistry(name, handler)
+		mockExecutor(async (providers) => {
+			await requireFn(providers[0]!.fns, name)(args)
+			return { result: null, logs: [entry.value] }
+		})
+		const result = await runModuleWithRegistry(
+			{} as Env,
+			meCaller(),
+			'export default () => null',
+			undefined,
+			{ capabilityRegistry },
+		)
+		expect(handler).toHaveBeenCalledWith(args, expect.anything())
+		expect(result.logs).toEqual(['[REDACTED SECRET]'])
+	},
+)
+
+test.each(['secretSet', 'secretSetMany'])(
+	'%s retracts the original and encoded forms from earlier console output before storing a secret',
+	async (name) => {
+		silenceIncidentalRuntimeWarnings()
+		const secret = 'value to keep private:/=123'
+		const forms = [secret, encodeURIComponent(secret), btoa(secret)]
+		const seen: Array<string> = []
+		const redacted = forms.map(() => '[REDACTED SECRET]')
+		const onConsole = Object.assign(
+			async (lines: Array<string>) => {
+				seen.push(...lines)
+			},
+			{
+				redact: async (sanitize: (value: string) => string) => {
+					seen.splice(0, seen.length, ...seen.map(sanitize))
+				},
+			},
+		)
+		const handler = vi.fn(async () => {
+			expect(seen).toEqual(redacted)
+			return {}
+		})
+		const registry = secretSetRegistry(name, handler)
+		const executor = mockExecutor(async (providers) => {
+			const print = executor.calls[0]!.input.onConsole!
+			await print(forms)
+			expect(seen).toEqual(forms)
+			const entry = { name: 'example', value: secret }
+			await requireFn(
+				providers[0]!.fns,
+				name,
+			)(name === 'secretSet' ? entry : { secrets: [entry] })
+			await print(forms)
+			return { result: null, logs: forms }
+		})
+		const result = await runModuleWithRegistry(
+			{} as Env,
+			meCaller(),
+			'export default () => null',
+			undefined,
+			{
+				onConsole,
+				capabilityRegistry: registry,
+			},
+		)
+		expect(handler).toHaveBeenCalledOnce()
+		expect(seen).toEqual([...redacted, ...redacted])
+		expect(result.logs).toEqual(redacted)
+	},
+)
 
 test('buildKodyFns rejects package storage kody tools that collide with capabilities', async () => {
 	silenceIncidentalRuntimeWarnings()

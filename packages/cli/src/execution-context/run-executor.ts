@@ -7,6 +7,7 @@ import {
 	limitExecutionContextRunResult,
 } from '@kody-internal/shared/execution-result-limit.ts'
 import { egressPolicyFromGrant, type LocalLanRule } from '../local-egress.js'
+import type { BuilderLine } from './build-output.js'
 import type { EffectiveFs } from './fs-access.js'
 import type { HostCommands } from './host-commands.js'
 import type { LocalExecuteTiming } from '../local-execute.js'
@@ -20,6 +21,7 @@ import type { LocalWorkerTracker } from './worker-tracker.js'
  */
 export async function runContextRun(input: {
 	request: EcpRunRequestBody
+	onBuildLog?: BuilderLine
 	fetchFn: typeof fetch
 	signal: AbortSignal
 	apiUrl: string
@@ -48,6 +50,7 @@ export async function runContextRun(input: {
 				source,
 				userId: input.request.requestedBy.userId,
 				apiUrl: input.apiUrl,
+				...(input.onBuildLog ? { onOutput: input.onBuildLog } : {}),
 			})
 			return {
 				isError: false,

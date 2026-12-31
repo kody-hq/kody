@@ -50,6 +50,7 @@ async function runBundle(
 	userId: string,
 	bundle: Awaited<ReturnType<typeof bundleLines>>,
 	additionalTools?: Record<string, () => Promise<unknown>>,
+	onConsole?: (lines: Array<string>) => Promise<void>,
 ) {
 	return await runBundledModuleWithRegistry(
 		runEnv,
@@ -59,6 +60,7 @@ async function runBundle(
 		{
 			skipCapabilityRegistry: true,
 			...(additionalTools ? { additionalTools } : {}),
+			...(onConsole ? { onConsole } : {}),
 		},
 	)
 }
@@ -159,10 +161,10 @@ test(
 	},
 )
 
-test(
-	'overlapping runs on one dynamic worker capture only their own logs',
+test.each([false, true])(
+	'overlapping runs on one dynamic worker capture only their own logs, streaming %s',
 	{ timeout: 60_000 },
-	async () => {
+	async (streaming) => {
 		silenceIncidentalRuntimeWarnings()
 		const userId = ownerIdFromStored('user-console-capture-overlap')
 		// Same code + acting user => same dynamic-worker id for every run.
@@ -183,16 +185,27 @@ test(
 		const bothArrived = new Promise<void>((resolve) => {
 			releaseBoth = resolve
 		})
-		const runOverlapping = (label: string) =>
-			runBundle(reuseEnv, userId, bundle, {
-				ping_capability: async () => ({ label }),
-				rendezvous_capability: async () => {
-					arrivals += 1
-					if (arrivals === 2) releaseBoth()
-					await bothArrived
-					return {}
+		const live = { first: [] as Array<string>, second: [] as Array<string> }
+		const runOverlapping = (label: keyof typeof live) =>
+			runBundle(
+				reuseEnv,
+				userId,
+				bundle,
+				{
+					ping_capability: async () => ({ label }),
+					rendezvous_capability: async () => {
+						arrivals += 1
+						if (arrivals === 2) releaseBoth()
+						await bothArrived
+						return {}
+					},
 				},
-			})
+				streaming
+					? async (lines) => {
+							live[label].push(...lines)
+						}
+					: undefined,
+			)
 		const [first, second] = await Promise.all([
 			runOverlapping('first'),
 			runOverlapping('second'),
@@ -216,6 +229,8 @@ test(
 			},
 		])
 
+		if (streaming)
+			expect(live).toEqual({ first: first.logs, second: second.logs })
 		for (const label of ['third', 'fourth']) {
 			const run = await runBundle(reuseEnv, userId, bundle, {
 				ping_capability: async () => ({ label }),
@@ -263,5 +278,167 @@ test(
 			{ error: undefined, logs: ['clobber-object'] },
 			{ error: undefined, logs: ['after-object'] },
 		])
+	},
+)
+
+test(
+	'an unresponsive console observer cannot turn a successful evaluation into a timeout',
+	{ timeout: 60_000 },
+	async () => {
+		silenceIncidentalRuntimeWarnings()
+		const userId = ownerIdFromStored('user-console-stall')
+		const bundle = await bundleLines(env, userId, [
+			'export default function main() {',
+			"  console.log('finished')",
+			'  return 42',
+			'}',
+		])
+		const received: Array<string> = []
+		let release!: () => void
+		const stalled = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		try {
+			const result = await runBundledModuleWithRegistry(
+				env,
+				createCaller(userId),
+				bundle,
+				undefined,
+				{
+					skipCapabilityRegistry: true,
+					executorTimeoutMs: 3000,
+					onConsole: async (lines) => {
+						received.push(...lines)
+						await stalled
+					},
+				},
+			)
+			expect(result.error).toBeUndefined()
+			expect(result.result).toBe(42)
+			expect(result.logs).toEqual(['finished'])
+			expect(received).toEqual(result.logs)
+		} finally {
+			release()
+		}
+	},
+)
+
+test(
+	'the host delivers the trailing burst once when the sandbox returns during a console RPC',
+	{ timeout: 60_000 },
+	async () => {
+		silenceIncidentalRuntimeWarnings()
+		const userId = ownerIdFromStored('user-console-tail')
+		const bundle = await bundleLines(env, userId, [
+			'export default function main() {',
+			"  for (let i = 0; i < 85; i++) console.log('line ' + i)",
+			'  return 42',
+			'}',
+		])
+		const received: Array<string> = []
+		const sizes: Array<number> = []
+		const result = await runBundle(env, userId, bundle, {}, async (lines) => {
+			sizes.push(lines.length)
+			received.push(...lines)
+			await new Promise((resolve) => setTimeout(resolve, 5))
+		})
+		expect(result.result).toBe(42)
+		expect(Math.max(...sizes)).toBeLessThanOrEqual(32)
+		expect(received).toEqual(Array.from({ length: 85 }, (_, i) => 'line ' + i))
+	},
+)
+
+test(
+	'a build reader gets live console lines before the sandbox can finish, then resumes without a duplicate',
+	{ timeout: 60_000 },
+	async () => {
+		silenceIncidentalRuntimeWarnings()
+		const { buildConsoleReporter } =
+			await import('#worker/run-records/build-progress.ts')
+		const { runLogRpc } = await import('#worker/run-records/service.ts')
+		const userId = ownerIdFromStored(
+			'user-console-stream-' + crypto.randomUUID(),
+		)
+		const rpc = runLogRpc({ env, userId })
+		const id = 'dynwf-console'
+		await rpc.upsertWorkflowProjection({
+			id,
+			sourceType: 'inline',
+			workflowName: 'packagePublishExternalPush',
+			isPackageBuild: true,
+			bindingName: 'DYNAMIC_CALLABLE_WORKFLOWS',
+			idempotencyKey: userId + ':packagePublishExternalPush:v3:example',
+			runAt: new Date().toISOString(),
+			status: 'running',
+		})
+		const bundle = await bundleLines(env, userId, [
+			"import { kody } from 'kody:runtime'",
+			'export default async function main() {',
+			"  console.log('compiling')",
+			"  console.warn('a warning')",
+			'  await kody.rendezvous_capability({})',
+			"  console.error('missing import')",
+			"  throw new Error('compile failed')",
+			'}',
+		])
+		let release!: () => void
+		const gate = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		let finished = false
+		const read = { owner: userId, id, includeAttempts: true }
+		const first = rpc.readBuildSnapshot({ ...read, wait: true })
+		const execution = runBundledModuleWithRegistry(
+			env,
+			createCaller(userId),
+			bundle,
+			undefined,
+			{
+				skipCapabilityRegistry: true,
+				additionalTools: {
+					rendezvous_capability: async () => {
+						await gate
+						return {}
+					},
+				},
+				onConsole: buildConsoleReporter(env, userId, id, 'attempt-1'),
+			},
+		).then((result) => {
+			finished = true
+			return result
+		})
+		try {
+			const live = await first
+			expect(finished).toBe(false)
+			expect(live?.events).toMatchObject([
+				{
+					output: [
+						{
+							source: 'executor',
+							attemptId: 'attempt-1',
+							level: 'log',
+							message: 'compiling',
+						},
+						{ level: 'warn', message: 'a warning' },
+					],
+				},
+			])
+			const next = rpc.readBuildSnapshot({
+				...read,
+				after: live!.events[0]!.seq,
+				wait: true,
+			})
+			release()
+			expect((await next)?.events).toMatchObject([
+				{ output: [{ level: 'error', message: 'missing import' }] },
+			])
+			expect(await execution).toMatchObject({
+				logs: ['compiling', '[warn] a warning', '[error] missing import'],
+				error: 'compile failed',
+			})
+		} finally {
+			release()
+			await execution
+		}
 	},
 )

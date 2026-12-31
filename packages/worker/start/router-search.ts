@@ -22,6 +22,7 @@ const listParams = new Set([
 function isTextParam(name: string) {
 	return (
 		name === 'work' ||
+		name === 'repo' ||
 		name === 'app' ||
 		listParams.has(name) ||
 		isCredentialApprovalListParam(name)
@@ -32,7 +33,10 @@ export function parseRouterSearch(search: string) {
 	const parsed: Record<string, unknown> = defaultParseSearch(search)
 	const lists = new Map<string, Array<string>>()
 	for (const [name, value] of new URLSearchParams(search)) {
-		if (!isTextParam(name)) continue
+		// The router quotes JSON-like text when writing q. Preserve its decoded
+		// strings (including saved links), and keep unquoted numbers literal.
+		if (!isTextParam(name) && (name !== 'q' || typeof parsed.q === 'string'))
+			continue
 		const values = lists.get(name)
 		if (values) values.push(value)
 		else lists.set(name, [value])

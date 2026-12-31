@@ -47,6 +47,7 @@ import {
 	runRecordStaleRunningTtlMsShortLived,
 } from '#worker/run-records/types.ts'
 import { runLogDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
+import type { RunLog } from '#worker/run-records/run-log-do.ts'
 import { insertExecutionContext, setOptIn } from './store.ts'
 import { hopRecordingKey } from './hop-recording.ts'
 import {
@@ -3743,5 +3744,176 @@ test('a stale capability record cannot send a sandboxed run to an older live dae
 			position: 1,
 		}),
 	).toEqual({ outcome: 'rejected', code: 'sandbox_daemon_outdated' })
+	ws.close()
+})
+
+test('a failed context append leaves the lease replayable and a slow observer cannot replace the result with a deadline', async () => {
+	const { runLogRpc } = await import('#worker/run-records/service.ts')
+	const owner = ownerIdFromStored('org_test')
+	const rpc = runLogRpc({ env, userId: owner })
+	const id = 'dynwf-context-' + crypto.randomUUID()
+	const ecid = 'ec_build_log_replay'
+	const runId = 'context-replay'
+	const { stub, next, send, ws } = await connect(ecid)
+	const dispatched = stub.dispatch({
+		request: runRequest(runId),
+		lease: { ...lease(ecid, runId), sharedRun: false, buildWorkflowId: id },
+		runRecord: null,
+		position: 1,
+	})
+	const request = await next('run.request')
+	await send('run.accept', { runId }, { re: request.seq })
+	expect(await dispatched).toEqual({ outcome: 'committed' })
+	await next('run.commit')
+	const runLog = env.RUN_LOG.get(
+		env.RUN_LOG.idFromName(runLogDurableObjectName(owner)),
+	)
+	const calls = vi.fn()
+	let release!: () => void
+	const gate = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	await runInDurableObject(runLog, async (instance: RunLog) => {
+		const prototype = Object.getPrototypeOf(instance) as RunLog
+		const append = prototype.appendBuildOutput
+		vi.spyOn(prototype, 'appendBuildOutput').mockImplementation(
+			async function (this: RunLog, batch) {
+				if (batch.id !== id) return append.call(this, batch)
+				calls()
+				if (calls.mock.calls.length <= 2) return false
+				if (batch.offset === 1) await gate
+				return append.call(this, batch)
+			},
+		)
+	})
+	try {
+		await rpc.upsertWorkflowProjection({
+			id,
+			sourceType: 'inline',
+			workflowName: 'packagePublishExternalPush',
+			isPackageBuild: true,
+			bindingName: 'DYNAMIC_CALLABLE_WORKFLOWS',
+			runAt: new Date().toISOString(),
+			status: 'running',
+			idempotencyKey: id,
+		})
+		const frame = { runId, offset: 0, lines: ['first'] }
+		await send('run.log', frame)
+		await expect.poll(() => calls.mock.calls.length).toBe(2)
+		await send('run.log', frame)
+		const read = async () =>
+			(
+				await rpc.readBuildSnapshot({ owner, id, includeAttempts: true })
+			)?.events.flatMap(
+				(event) => event.output?.map((entry) => entry.message) ?? [],
+			)
+		await expect.poll(read).toEqual(['first'])
+		await send('run.log', { runId, offset: 1, lines: ['second'] })
+		await expect.poll(() => calls.mock.calls.length).toBe(4)
+		await send('run.log', { runId, offset: 2, lines: ['third'] })
+		await send('run.result', {
+			runId,
+			isError: false,
+			structuredContent: { total: 3 },
+		})
+		await next('run.result.ack')
+		await runInDurableObject(stub, async (instance, state) => {
+			state.storage.sql.exec(
+				'UPDATE runs SET deadline = ? WHERE run_id = ?',
+				Date.now() - 10_000,
+				runId,
+			)
+			await instance.alarm()
+		})
+		expect(await stub.awaitResult({ runId, waitMs: 0 })).toMatchObject({
+			state: 'succeeded',
+			result: { structuredContent: { total: 3 } },
+		})
+		release()
+		await expect.poll(read).toEqual(['first', 'second', 'third'])
+	} finally {
+		release()
+		ws.close()
+		vi.restoreAllMocks()
+	}
+})
+
+test('context output follows the active publish lease, ignores other destinations and resumes by line offset', async () => {
+	const { runLogRpc } = await import('#worker/run-records/service.ts')
+	const owner = ownerIdFromStored('org_test')
+	const rpc = runLogRpc({ env, userId: owner })
+	const id = 'dynwf-context-' + crypto.randomUUID()
+	const projection = {
+		sourceType: 'inline' as const,
+		workflowName: 'packagePublishExternalPush',
+		isPackageBuild: true,
+		bindingName: 'DYNAMIC_CALLABLE_WORKFLOWS',
+		runAt: new Date().toISOString(),
+		status: 'running',
+	}
+	for (const name of [id, id + '-other']) {
+		await rpc.upsertWorkflowProjection({
+			...projection,
+			id: name,
+			idempotencyKey: name,
+		})
+	}
+	const ecid = 'ec_build_stream'
+	const { stub, next, send, ws } = await connect(ecid)
+	const read = async (workflow = id) =>
+		(
+			await rpc.readBuildSnapshot({
+				owner,
+				id: workflow,
+				includeAttempts: true,
+			})
+		)?.events.flatMap((e) => e.output?.map((line) => line.message) ?? [])
+	for (const publish of [false, true]) {
+		const runId = publish ? 'context-publish' : 'context-code'
+		const dispatched = stub.dispatch({
+			request: runRequest(runId),
+			lease: {
+				...lease(ecid, runId),
+				sharedRun: false,
+				...(publish ? { buildWorkflowId: id } : {}),
+			},
+			runRecord: null,
+			position: 1,
+		})
+		const request = await next('run.request')
+		await send('run.log', { runId, offset: 0, lines: ['before commit'] })
+		await send('run.accept', { runId }, { re: request.seq })
+		expect(await dispatched).toEqual({ outcome: 'committed' })
+		await next('run.commit')
+		const body = { runId, offset: 0, workflowId: id + '-other' }
+		await send('run.log', {
+			...body,
+			lines: [publish ? 'building' : 'ordinary execute'],
+		})
+		if (publish) {
+			await expect.poll(() => read()).toEqual(['building'])
+			await send('run.log', { ...body, lines: ['building', 'done'] })
+			await send('run.log', {
+				...body,
+				offset: 2,
+				lines: ['uploaded'],
+				upload: { done: 1, total: 2 },
+			})
+			await send('run.log', {
+				...body,
+				offset: 3,
+				lines: ['sealed'],
+				upload: { done: 2, total: 2 },
+			})
+		}
+		await send('run.result', { runId, isError: false, content: [] })
+		await next('run.result.ack')
+		expect(await stub.awaitResult({ runId, waitMs: 1000 })).toMatchObject({
+			state: 'succeeded',
+		})
+		await send('run.log', { ...body, offset: 4, lines: ['too late'] })
+	}
+	expect(await read(id + '-other')).toEqual([])
+	expect(await read()).toEqual(['building', 'done', 'uploaded', 'sealed'])
 	ws.close()
 })

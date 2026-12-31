@@ -161,9 +161,12 @@ Use when a filesystem and git client are available.
    Otherwise publish returns `not_fast_forward` with that instruction.
 5. `packagePublishExternalPush` runs server-side publish checks and returns
    `dispatched` with a `workflow_id`. Poll `packageRunResult` until terminal
-   (`kody package publish` does this). A run that does not publish ends
-   `errored` and frees a retry. Statuses: [Packages](../use/packages.md).
-   Protected packages: push a branch and
+   (`kody package publish` does this). In **Repositories → Builds**, search for
+   the workflow ID to follow the live log or inspect a failed stage. Select
+   **Executor** to follow console output with `job:read`. For a build that
+   starts before publish, search by repository or commit. A run that does not
+   publish ends `errored` and frees a retry. Statuses:
+   [Packages](../use/packages.md). Protected packages: push a branch and
    `kody package mr open <package> --branch <branch> --title "<title>"` with the
    scoped package name or saved package ID. Too big for the isolate:
    `--build local` or `--build context`

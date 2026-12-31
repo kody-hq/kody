@@ -1127,6 +1127,52 @@ git commit -m "fix: update package behavior"
 git -c http.extraHeader='Authorization: Bearer art_v1_...' push origin HEAD:<defaultBranch>
 ```
 
+### Follow a build
+
+Open **Repositories → Builds** or press **G**, then **B**. The **Builds** tab on
+a package shows just that repository. Search by repository, branch, tag, commit
+or workflow ID. **Check** covers an uploaded tree or a saved commit. **Publish**
+runs a requested publish. **Push** follows a publish that Kody started when it
+detected a new commit. **Local** and **Context** appear when a build starts
+before its publish. Use **View publish** to follow the upload into the release.
+Plain repositories have no package builds until you promote them.
+
+Select a bar to open a run, then select a stage to see just its log. **Compare
+stages** overlays the previous successful build of the same kind. The chart
+summarizes the current page. Only successes and failures count toward the pass
+rate and median.
+
+- **Executor** shows just the builder's output as it arrives, including console
+  messages, compiler batches, errors and artifact targets. Generated assets and
+  bundle chunks have separate upload counts. Update the CLI or execution context
+  daemon to stream output from your own machine. You need `job:read` for this
+  output. **Issues** narrows the log to warnings and errors. A reconnect picks
+  up at the last line you received.
+- Register secrets before the executor uses them. If you register a secret after
+  printing it, Kody removes matching output from the stored build log and
+  refreshes open viewers. Someone may already have seen or copied it.
+- **Pause scrolling** holds your place while output continues to arrive.
+  **Follow log** jumps to the newest line. Search with **Enter** and
+  **Shift+Enter**. **Esc** clears the search.
+- Select a line number, then Shift-click another number or use **Select range**.
+  Copy the lines or their link. **Download log** saves the full available log,
+  or just the selected stage's executor output when **Executor** is on. Live
+  output and check results expire after one day. The log warns you if it fills
+  up. Upload progress continues, and a failed CLI or context build keeps up to
+  24 final lines from the failing step. Stage timings and summaries stay for 90
+  days. A completed attempt can also have its own retained console log.
+- **Run checks** uses the latest commit on the default branch. To check another
+  revision, select **Choose a branch or tag**. If it moves before you start,
+  Kody asks you to select the new commit.
+- **Rerun checks** uses the original commit even if the branch moved. Neither
+  action publishes. For uploads, run `kody dev check` again from the working
+  tree. For protected packages, open a merge request.
+- Select the line number beside a compiler error. If Kody recognizes the file
+  and line, open the link above the log to see the source at the checked commit.
+- For a successful publish, open **Artifacts** to see entry points, builders and
+  hashes, or download the manifest. Cancelling an in-progress publish leaves any
+  release that already went live in place.
+
 ### Publish results
 
 `packagePublishExternalPush({ package_id })` (CLI `kody package publish`) always

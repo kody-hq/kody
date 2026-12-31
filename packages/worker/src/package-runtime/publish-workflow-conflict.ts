@@ -7,7 +7,11 @@ import { reconciledPushPublishWorkflowName } from '#worker/jobs/reconciled-push-
 import { getEntitySourceByIdForUser } from '#worker/repo/entity-sources.ts'
 import { packageRunResultKey } from '#worker/repo/package-run-staging-keys.ts'
 import { isArtifactsHeadChangedBeforePublishMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
-import { findCompetingPackagePublishes } from '#worker/run-records/service.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	findCompetingPackagePublishes,
+	setWorkflowProjectionProgress,
+} from '#worker/run-records/service.ts'
 import type { PackagePublishProjectionScope } from '#worker/run-records/workflow-projection.ts'
 
 export type PublishDeduplicatedResult = {
@@ -39,6 +43,32 @@ export async function writePublishWorkflowResult(input: {
 				{ httpMetadata: { contentType: 'application/json' } },
 			),
 	)
+	// The workflow engine treats holds and superseded pushes as failures so
+	// they can be retried. Preserve their owner-facing outcome past R2 expiry.
+	const status =
+		result && typeof result === 'object' && 'status' in result
+			? result.status
+			: null
+	const message =
+		status === 'held_for_approval' || status === 'approval_required'
+			? 'Waiting for publish approval.'
+			: status === 'superseded'
+				? 'A newer push replaced this one.'
+				: status === 'deduped'
+					? 'Another run published this commit.'
+					: status === 'protected'
+						? 'This repository requires a merge request.'
+						: null
+	if (message && typeof status === 'string') {
+		await setWorkflowProjectionProgress({
+			env,
+			userId,
+			id: runId,
+			progress: { phase: status, message },
+		}).catch((error: unknown) =>
+			reportHandledError('publish-outcome-progress', error),
+		)
+	}
 }
 
 export async function classifyPublishWorkflowConflict(input: {

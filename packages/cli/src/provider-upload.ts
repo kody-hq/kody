@@ -1,3 +1,4 @@
+import { localBuildOutput } from './local-build-output.js'
 import { checkBuildRequest } from '@kody-internal/shared/build-contract.ts'
 import { assertTokenSafeApiUrl } from './capability-proxy.js'
 import { publishBuilderVersion } from '@kody-internal/shared/execution-context-protocol/frames.ts'
@@ -47,25 +48,44 @@ export async function uploadProviderBuild(input: {
 			commit,
 			assetDirectory,
 		})
-	return runLocalPublishBuild({
-		dir: input.dir,
-		apiUrl: input.apiUrl,
-		...(assetDirectory ? { prebuiltDirectory: assetDirectory } : {}),
-		...(input.job.buildRequest ? { buildRequest: input.job.buildRequest } : {}),
-		...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
-		ticket: {
-			...(typeof input.job.builderDigest === 'string'
-				? { builderDigest: input.job.builderDigest }
+	const uploadUrl = publishBuildUploadUrl(
+		input.apiUrl,
+		'/v1/publish-builds/' + buildId,
+	)
+	const output =
+		input.job.streamOutput === true
+			? localBuildOutput(input.fetchFn ?? fetch, { ticket, uploadUrl })
+			: undefined
+	try {
+		return await runLocalPublishBuild({
+			...(output
+				? {
+						log: output.line,
+						onOutput: output.line,
+						flushOutput: () => output.finish(),
+					}
 				: {}),
-			commit,
-			buildId,
-			packageId,
-			userId: '',
-			ticket,
-			uploadUrl: publishBuildUploadUrl(
-				input.apiUrl,
-				'/v1/publish-builds/' + buildId,
-			),
-		},
-	})
+			dir: input.dir,
+			apiUrl: input.apiUrl,
+			...(assetDirectory ? { prebuiltDirectory: assetDirectory } : {}),
+			...(input.job.buildRequest
+				? { buildRequest: input.job.buildRequest }
+				: {}),
+			...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
+			ticket: {
+				...(typeof input.job.builderDigest === 'string'
+					? { builderDigest: input.job.builderDigest }
+					: {}),
+				commit,
+				buildId,
+				packageId,
+				userId: '',
+				ticket,
+				uploadUrl,
+			},
+		})
+	} catch (error) {
+		await output?.finish(true)
+		throw error
+	}
 }

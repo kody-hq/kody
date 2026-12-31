@@ -217,7 +217,20 @@ export type PublishBuildPlan = {
 	typecheckTargets: Array<PublishBuildTypecheckTarget>
 }
 
+// A context can replay the bounded transcript after a socket reconnect.
+// Only complete lines travel in run.log, never artifact files or credentials.
+export const ecpBuildLogMaxLines = 1024
+export const ecpBuildLogMaxChars = 256 * 1024
+export const ecpBuildLogLineLimit = 16 * 1024
+export type BuildUploadProgress = {
+	done: number
+	total: number
+	/** Absent for bundle chunks. Generated assets transfer separately. */
+	unit?: 'asset'
+}
+
 export type EcpPublishBuildSource = {
+	streamOutput?: true
 	buildRequest?: BuildRequestV1
 	kind: 'publish-build'
 	buildId: string

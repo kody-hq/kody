@@ -264,6 +264,7 @@ export async function prepareBuild(input: {
 
 /** The real dependencies for {@link decidePublishRoute}. */
 export function publishRouteDeps(input: {
+	buildWorkflowId?: string
 	prepared?: PreparedBuild
 	env: Env
 	callerContext: McpCallerContext
@@ -330,6 +331,9 @@ export function publishRouteDeps(input: {
 			// chunks it uploaded.
 			const dispatched = await dispatchContextPublishBuild({
 				env: input.env,
+				...(input.buildWorkflowId
+					? { buildWorkflowId: input.buildWorkflowId }
+					: {}),
 				callerContext: input.callerContext,
 				request: input.request,
 				buildId: created.buildId,

@@ -43,6 +43,7 @@ export async function routeDurablePublishBuild(input: {
 	sourceId: string
 	commit: string
 	requestedContext: string | null
+	buildWorkflowId?: string
 }): Promise<DurablePublishBuildRoute> {
 	const request = input.callerContext.request
 	const actor = request?.actor
@@ -118,6 +119,9 @@ export async function routeDurablePublishBuild(input: {
 		packageRef: input.packageName,
 		deps: publishRouteDeps({
 			...(prepared ? { prepared } : {}),
+			...(input.buildWorkflowId
+				? { buildWorkflowId: input.buildWorkflowId }
+				: {}),
 			env: input.env,
 			callerContext: input.callerContext,
 			request,

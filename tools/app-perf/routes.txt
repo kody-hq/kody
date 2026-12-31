@@ -12,6 +12,7 @@
 /@{org}
 /@{org}/-/home
 /@{org}/-/repositories
+/@{org}/-/repositories/builds
 /@{org}/-/apps
 /@{org}/-/skills
 /@{org}/-/jobs

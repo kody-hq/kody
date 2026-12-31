@@ -6,9 +6,13 @@ import {
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { RunLog, runLogSchemaVersion } from './run-log-do.ts'
+import { buildCheckReporter } from './build-progress.ts'
+import { ensurePublishBuildsTestSchema } from '#worker/test-support/publish-builds-test-schema.ts'
+import type { BuildOutputBatch } from './build-output.ts'
 import { seedRunLogMeta } from './run-log-meta-test-seed.ts'
 import {
 	beginRunRecord,
+	runLogRpc,
 	claimPackageInvocationRecord,
 	clearRunRecords,
 	countActiveWorkflowProjections,
@@ -65,6 +69,17 @@ const legacyRunsColumnsDdl = `
 	duration_ms INTEGER, error_name TEXT, error_message TEXT,
 	metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL`
+const v13WorkflowColumns = `
+	id TEXT PRIMARY KEY NOT NULL,
+	binding_name TEXT NOT NULL,
+	source_type TEXT NOT NULL CHECK (source_type IN ('package', 'inline')),
+	package_id TEXT, kody_id TEXT, source_id TEXT,
+	workflow_name TEXT NOT NULL, export_name TEXT,
+	idempotency_key TEXT NOT NULL, run_at TEXT NOT NULL,
+	plan_date TEXT, status TEXT, created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL, completed_at TEXT, last_error TEXT`
+const v18WorkflowColumns =
+	v13WorkflowColumns + ', enqueued_commit TEXT, source_revision TEXT'
 
 function uniqueUserId(label: string): OwnerId {
 	return ownerIdFromStored(`runlog-dedicated-${label}-${crypto.randomUUID()}`)
@@ -1640,24 +1655,7 @@ test('warm schema v13 workflow projections gain insert-only source revision colu
 		13,
 		(state) => {
 			state.storage.sql.exec(`
-				CREATE TABLE workflow_projections (
-					id TEXT PRIMARY KEY NOT NULL,
-					binding_name TEXT NOT NULL,
-					source_type TEXT NOT NULL CHECK (source_type IN ('package', 'inline')),
-					package_id TEXT,
-					kody_id TEXT,
-					source_id TEXT,
-					workflow_name TEXT NOT NULL,
-					export_name TEXT,
-					idempotency_key TEXT NOT NULL,
-					run_at TEXT NOT NULL,
-					plan_date TEXT,
-					status TEXT,
-					created_at TEXT NOT NULL,
-					updated_at TEXT NOT NULL,
-					completed_at TEXT,
-					last_error TEXT
-				)
+				CREATE TABLE workflow_projections (${v13WorkflowColumns})
 			`)
 			state.storage.sql.exec(
 				`INSERT INTO workflow_projections (
@@ -1673,7 +1671,11 @@ test('warm schema v13 workflow projections gain insert-only source revision colu
 		},
 		(state) => {
 			expect(columnNames(state, 'workflow_projections')).toEqual(
-				expect.arrayContaining(['enqueued_commit', 'source_revision']),
+				expect.arrayContaining([
+					'enqueued_commit',
+					'source_revision',
+					'is_package_build',
+				]),
 			)
 		},
 	)
@@ -1757,26 +1759,7 @@ test('warm schema v18 publish workflow projections backfill package and commit f
 		18,
 		(state) => {
 			state.storage.sql.exec(`
-				CREATE TABLE workflow_projections (
-					id TEXT PRIMARY KEY NOT NULL,
-					binding_name TEXT NOT NULL,
-					source_type TEXT NOT NULL CHECK (source_type IN ('package', 'inline')),
-					package_id TEXT,
-					kody_id TEXT,
-					source_id TEXT,
-					workflow_name TEXT NOT NULL,
-					export_name TEXT,
-					idempotency_key TEXT NOT NULL,
-					run_at TEXT NOT NULL,
-					plan_date TEXT,
-					status TEXT,
-					created_at TEXT NOT NULL,
-					updated_at TEXT NOT NULL,
-					completed_at TEXT,
-					last_error TEXT,
-					enqueued_commit TEXT,
-					source_revision TEXT
-				)
+				CREATE TABLE workflow_projections (${v18WorkflowColumns})
 			`)
 			for (const [id, workflowName, key, packageId] of rows) {
 				state.storage.sql.exec(
@@ -1970,4 +1953,588 @@ test('getSqlBillingStats and inspectRunLogSqlBilling report listRuns/finishRun c
 	const serialized = JSON.stringify(inspection)
 	expect(serialized).not.toContain(secretLog)
 	expect(serialized).not.toContain('inspect-job')
+})
+
+test('build history isolates package workflows, streams new events and resumes by sequence', async () => {
+	const userId = uniqueUserId('builds')
+	const rpc = runLogRpc({ env, userId })
+	const build = {
+		workflowName: 'packagePublishExternalPush',
+		idempotencyKey: userId + ':packagePublishExternalPush:v3:example',
+		kodyId: 'example',
+		status: 'running',
+	}
+	await upsertWorkflow(userId, 'build', build)
+	await upsertWorkflow(userId, 'unrelated', {
+		workflowName: build.workflowName,
+	})
+	await upsertWorkflow(userId, 'export', { ...build, sourceType: 'package' })
+	await upsertWorkflow(userId, 'custom', { ...build, isPackageBuild: false })
+	expect(
+		await rpc.readBuildSnapshot({ owner: userId, id: 'custom' }),
+	).toBeNull()
+	const list = await rpc.listBuilds({ limit: 10, owner: userId })
+	expect(list.records.map(({ run }) => run.id)).toEqual(['build'])
+	expect(
+		(await rpc.listBuilds({ limit: 10, owner: userId, repo: 'other' })).records,
+	).toEqual([])
+	expect(
+		await rpc.readBuildSnapshot({ owner: userId, id: 'unrelated' }),
+	).toBeNull()
+	const write = async (phase: string) =>
+		rpc.setWorkflowProjectionProgress({
+			id: 'build',
+			progress: { phase, message: phase },
+		})
+	await write('checks')
+	const read = { owner: userId, id: 'build' }
+	const first = await rpc.readBuildSnapshot(read)
+	expect(first?.events).toMatchObject([{ phase: 'checks' }])
+	const pending = rpc.readBuildSnapshot({
+		...read,
+		after: first!.events[0]!.seq,
+		wait: true,
+	})
+	await write('artifact_build')
+	const next = await pending
+	expect(next?.events).toMatchObject([{ phase: 'artifact_build' }])
+	const terminal = rpc.readBuildSnapshot({
+		...read,
+		after: next!.events[0]!.seq,
+		wait: true,
+	})
+	await upsertWorkflow(userId, 'build', {
+		...build,
+		status: 'complete',
+		completedAt: new Date().toISOString(),
+	})
+	expect(await terminal).toMatchObject({ run: { active: false }, events: [] })
+	expect(
+		(await rpc.readBuildSnapshot(read))?.events.map((line) => line.phase),
+	).toEqual(['checks', 'artifact_build'])
+	expect(
+		await runLogRpc({ env, userId: uniqueUserId('other') }).readBuildSnapshot(
+			read,
+		),
+	).toBeNull()
+})
+
+test('build filters search the entire retained history and paginate tied timestamps both ways', async () => {
+	const owner = uniqueUserId('pages')
+	const rpc = runLogRpc({ env, userId: owner })
+	const at = '2026-12-30T10:00:00.000Z'
+	for (let i = 0; i < 65; i++) {
+		const id = 'build-' + String(i).padStart(2, '0')
+		await upsertWorkflow(owner, id, {
+			workflowName: 'packagePublishExternalPush',
+			idempotencyKey: owner + ':packagePublishExternalPush:v3:' + id,
+			createdAt: at,
+			updatedAt: at,
+			completedAt: at,
+			kodyId: i === 1 ? 'older-repo' : 'newest',
+			enqueuedCommit: i === 1 ? 'abbcfdef' : '000ff',
+			status: i % 2 === 0 ? 'complete' : 'errored',
+		})
+	}
+	await upsertWorkflow(owner, 'same-name', {
+		workflowName: 'packagePublishExternalPush',
+		idempotencyKey: owner + ':packagePublishExternalPush:user-workflow',
+		createdAt: at,
+		status: 'running',
+	})
+	const list = { owner, limit: 30 }
+	const first = await rpc.listBuilds(list)
+	expect(first.previousCursor).toBeNull()
+	const middle = await rpc.listBuilds({ ...list, before: first.nextCursor! })
+	const last = await rpc.listBuilds({ ...list, before: middle.nextCursor! })
+	expect(last.nextCursor).toBeNull()
+	expect(last.records.length).toBe(5)
+	expect(
+		new Set(
+			[...first.records, ...middle.records, ...last.records].map(
+				(r) => r.run.id,
+			),
+		).size,
+	).toBe(65)
+	expect(
+		await rpc.listBuilds({ ...list, after: last.previousCursor! }),
+	).toEqual(middle)
+	expect(
+		await rpc.listBuilds({ ...list, after: middle.previousCursor! }),
+	).toEqual(first)
+	for (const q of ['OLDER-RE', 'BCFDE', 'build-01']) {
+		expect(
+			(await rpc.listBuilds({ ...list, q, kind: 'Publish', state: 'failed' }))
+				.records,
+		).toMatchObject([{ run: { id: 'build-01' } }])
+	}
+	for (const filter of [
+		{ q: '%' },
+		{ q: '_' },
+		{ kind: 'Check' as const },
+		{ repo: 'older-repo', state: 'passed' as const },
+		{ since: '2026-12-31' },
+	]) {
+		expect((await rpc.listBuilds({ ...list, ...filter })).records).toEqual([])
+	}
+	expect(
+		(await rpc.readBuildSnapshot({ owner, id: 'build-64' }))?.previous?.id,
+	).toBe('build-62')
+})
+
+test('approval, supersession and cancellation remain distinct after results expire', async () => {
+	const owner = uniqueUserId('outcomes')
+	const rpc = runLogRpc({ env, userId: owner })
+	for (const [phase, status, state] of [
+		['held_for_approval', 'errored', 'approval'],
+		['approval_required', 'errored', 'approval'],
+		['superseded', 'errored', 'skipped'],
+		['deduped', 'complete', 'skipped'],
+		['checks_failed', 'cancelled', 'cancelled'],
+		['protected', 'errored', 'failed'],
+	] as const) {
+		const input = {
+			workflowName: 'packagePublishExternalPush',
+			idempotencyKey: owner + ':packagePublishExternalPush:v2:' + phase,
+		}
+		await upsertWorkflow(owner, phase, { ...input, status: 'running' })
+		await rpc.setWorkflowProjectionProgress({
+			id: phase,
+			progress: { phase, message: phase },
+		})
+		await upsertWorkflow(owner, phase, {
+			...input,
+			status,
+			completedAt: new Date().toISOString(),
+		})
+		const data = await rpc.listBuilds({ owner, state, id: phase, limit: 10 })
+		expect(data.records[0]?.run).toMatchObject({ state, active: false })
+	}
+})
+
+test('build events page separately on export and expire with their workflow', async () => {
+	const userId = uniqueUserId('build-export')
+	const rpc = runLogRpc({ env, userId })
+	const id = 'build-export'
+	await upsertWorkflow(userId, id, {
+		workflowName: 'packageCheck',
+		isPackageBuild: true,
+		status: 'running',
+	})
+	for (const phase of ['source', 'metadata', 'checks']) {
+		await rpc.setWorkflowProjectionProgress({
+			id,
+			progress: { phase, message: phase },
+		})
+	}
+	const first = await exportRunRecords({ env, userId, pageSize: 2 })
+	expect(first.workflowProjections).toHaveLength(1)
+	expect(first.buildEvents).toMatchObject([{ workflowId: id, phase: 'source' }])
+	expect(first.nextStartAfter).toBe('build-events:' + first.buildEvents[0]!.seq)
+	const next = await exportRunRecords({
+		env,
+		userId,
+		pageSize: 2,
+		startAfter: first.nextStartAfter,
+	})
+	expect(next.buildEvents.map((e) => e.phase)).toEqual(['metadata', 'checks'])
+	expect(next.truncated).toBe(false)
+	await runInDurableObject(
+		runLogStub(userId),
+		async (_instance: RunLog, state) => {
+			state.storage.sql.exec(
+				'DELETE FROM workflow_projections WHERE id = ?',
+				id,
+			)
+			expect(
+				state.storage.sql.exec('SELECT seq FROM build_events').toArray(),
+			).toHaveLength(0)
+		},
+	)
+})
+
+test('builder output is bounded, expires independently and never changes the cursor of a public event', async () => {
+	await ensurePublishBuildsTestSchema()
+	const userId = uniqueUserId('build-output')
+	const rpc = runLogRpc({ env, userId })
+	const id = 'pb_00112233445566778899aabb'
+	const upload = {
+		type: 'start' as const,
+		id,
+		packageId: 'p',
+		sourceId: 's',
+		origin: 'context' as const,
+		commit: 'c'.repeat(40),
+		repo: 'book',
+		gitRef: 'refs/heads/main',
+		expiresAt: new Date(Date.now() + 60_000).toISOString(),
+	}
+	await rpc.updateBuildUpload(upload)
+	const input = { id, owner: userId, includeAttempts: true }
+	const log = {
+		message: 'private data\n'.repeat(1024),
+		level: 'log' as const,
+		source: 'builder' as const,
+	}
+	const entries = Array.from({ length: 6 }, () => log)
+	await rpc.appendBuildOutput({ id, entries })
+	await rpc.appendBuildOutput({ id, entries })
+	await rpc.appendBuildOutput({
+		id,
+		entries: [log],
+		upload: { done: 17, total: 20 },
+	})
+	await rpc.updateBuildUpload({ id, type: 'sealed' })
+	const before = (await rpc.readBuildSnapshot(input))!
+	expect(before.events.map((e) => e.phase)).toEqual([
+		'context_build',
+		'output',
+		'builder_upload',
+		'upload_sealed',
+	])
+	expect(before.events[2]!.message).toBe('17 of 20 chunks uploaded.')
+	expect(before.events[2]!.output).toBeUndefined()
+	expect(before.events[1]!.output?.at(-1)).toMatchObject({
+		level: 'warn',
+		message: expect.stringContaining('limit'),
+	})
+	expect(before.events[1]!.output?.length).toBeLessThan(entries.length)
+	expect(
+		(await rpc.readBuildSnapshot({ ...input, includeAttempts: false }))!
+			.events[1]?.output,
+	).toBeUndefined()
+	const exported = await exportRunRecords({ env, userId })
+	expect(exported.buildEvents[0]).toMatchObject({
+		uploadId: id,
+		upload: {
+			repo: 'book',
+			commit: upload.commit,
+			origin: 'context',
+			status: 'complete',
+		},
+	})
+	expect(exported.buildEvents[1]!.output?.[0]).toEqual(log)
+	const cutoff = new Date(Date.now() - 2 * 86_400_000).toISOString()
+	await runInDurableObject(
+		runLogStub(userId),
+		async (instance: RunLog, state) => {
+			const sql = state.storage.sql
+			sql.exec("UPDATE build_events SET at = ? WHERE phase='output'", cutoff)
+			await instance.alarm()
+			expect(
+				sql
+					.exec('SELECT seq FROM build_events WHERE output_json IS NOT NULL')
+					.toArray(),
+			).toEqual([])
+		},
+	)
+	const after = (await rpc.readBuildSnapshot(input))!
+	expect(after.events[1]).toMatchObject({
+		seq: before.events[1]!.seq,
+		outputLines: before.events[1]!.outputLines,
+	})
+	expect(after.events[1]!.output).toBeUndefined()
+	expect(after.events[2]).toEqual(before.events[2])
+	expect(JSON.stringify(await exportRunRecords({ env, userId }))).not.toContain(
+		'private data',
+	)
+	await rpc.updateBuildUpload({
+		...upload,
+		id: 'pb_expired',
+		expiresAt: cutoff,
+	})
+	await runInDurableObject(
+		runLogStub(userId),
+		async (_instance: RunLog, state) => {
+			state.storage.sql.exec(
+				"UPDATE build_uploads SET created_at = ? WHERE id = 'pb_expired'",
+				new Date(Date.now() - 3 * 86_400_000).toISOString(),
+			)
+		},
+	)
+	const expired = await rpc.readBuildSnapshot({ ...input, id: 'pb_expired' })
+	expect(expired?.events.at(-1)?.at).toBe(cutoff)
+	expect(expired?.run).toMatchObject({
+		ended: cutoff,
+		state: 'failed',
+		active: false,
+		error: expect.stringContaining('expired'),
+	})
+	await runInDurableObject(
+		runLogStub(userId),
+		async (instance: RunLog, state) => {
+			const sql = state.storage.sql
+			sql.exec(
+				"UPDATE build_uploads SET completed_at = '2000-01-01T00:00:00.000Z'",
+			)
+			await instance.alarm()
+			expect(sql.exec('SELECT seq FROM build_events').toArray()).toEqual([])
+		},
+	)
+})
+
+test('a context replay resumes at the committed line even when frames overlap or a response was lost', async () => {
+	const owner = uniqueUserId('context-replay')
+	const rpc = runLogRpc({ env, userId: owner })
+	const workflow = 'dynwf-publish'
+	const upload = 'pb_context'
+	await upsertWorkflow(owner, workflow, {
+		workflowName: 'packagePublishExternalPush',
+		isPackageBuild: true,
+		status: 'running',
+	})
+	await rpc.updateBuildUpload({
+		type: 'start',
+		id: upload,
+		packageId: 'package',
+		sourceId: 'source',
+		origin: 'context',
+		commit: 'c'.repeat(40),
+		repo: 'book',
+		gitRef: 'refs/heads/main',
+		expiresAt: new Date(Date.now() + 60_000).toISOString(),
+	})
+	for (const id of [workflow, upload]) {
+		const write = (
+			offset: number,
+			lines: Array<string>,
+			contextRunId = 'lease-' + id,
+		) =>
+			rpc.appendBuildOutput({
+				id,
+				contextRunId,
+				offset,
+				entries: lines.map((message) => ({
+					source: 'builder',
+					level: 'log',
+					message,
+				})),
+			})
+		expect(await write(1, ['out of order'])).toBe(false)
+		expect(await write(0, ['one', 'two'])).toBe(true)
+		expect(await write(0, ['one', 'two'])).toBe(true)
+		expect(await write(1, ['two', 'three'])).toBe(true)
+		expect(await write(3, ['four'])).toBe(true)
+		expect(await write(0, ['other attempt'], 'other-' + id)).toBe(true)
+		const snapshot = await rpc.readBuildSnapshot({
+			id,
+			owner,
+			includeAttempts: true,
+		})
+		expect(
+			snapshot?.events.flatMap(
+				(e) => e.output?.map((line) => line.message) ?? [],
+			),
+		).toEqual(['one', 'two', 'three', 'four', 'other attempt'])
+	}
+})
+
+test('a lost reply only records a check once, even when the summary regroups results', async () => {
+	const owner = uniqueUserId('check-delivery')
+	const id = 'dynwf-retry-checks'
+	await upsertWorkflow(owner, id, {
+		workflowName: 'packageCheck',
+		isPackageBuild: true,
+		status: 'running',
+	})
+	const rpc = runLogRpc({ env, userId: owner })
+	let deliveries = 0
+	const receiver = {
+		async appendBuildOutput(batch: BuildOutputBatch) {
+			const result = await rpc.appendBuildOutput(batch)
+			if (++deliveries === 1) throw new Error('Response lost after commit')
+			return result
+		},
+	}
+	const report = buildCheckReporter(
+		{
+			...env,
+			RUN_LOG: {
+				idFromName: () => ({}),
+				get: () => receiver,
+			} as unknown as Env['RUN_LOG'],
+		},
+		owner,
+		{ id },
+	)
+	const lint = { kind: 'lint', ok: true, message: 'Lint passed' }
+	const bundle = { kind: 'bundle', ok: true, message: 'Bundle passed' }
+	await report.results([lint])
+	await report.results([bundle, lint])
+	await report.results([lint, bundle])
+	expect(deliveries).toBe(2)
+	// Identical text from a real retry belongs to the new attempt.
+	const retry = buildCheckReporter(env, owner, { id })
+	await retry.results([lint])
+	await retry.results([{ ...lint, message: 'More complete diagnostics' }])
+	const snapshot = await rpc.readBuildSnapshot({
+		id,
+		owner,
+		includeAttempts: true,
+	})
+	expect(
+		snapshot?.events.flatMap(
+			(e) => e.output?.map((line) => line.message) ?? [],
+		),
+	).toEqual([
+		'Lint passed',
+		'Bundle passed',
+		'Lint passed',
+		'More complete diagnostics',
+	])
+	expect(JSON.stringify(snapshot)).not.toContain('checkDeliveryId')
+})
+
+test('upgrading v30 keeps historical checks and separates matching user workflow names', async () => {
+	const owner = uniqueUserId('build-history-v30')
+	const at = new Date().toISOString()
+	const progress = JSON.stringify({
+		phase: 'checks_passed',
+		checkRepo: 'demo',
+		message: 'Checks passed.',
+	})
+	await upgradeFromLegacySchema(
+		owner,
+		30,
+		({ storage: { sql } }) => {
+			sql.exec(`CREATE TABLE workflow_projections (
+				${v18WorkflowColumns}, progress_json TEXT, retry_hint TEXT
+			)`)
+			for (const [id, key] of [
+				['built-in', owner + ':packageCheck:v1:demo'],
+				['user', 'custom-key'],
+			] as const) {
+				sql.exec(
+					`INSERT INTO workflow_projections (
+					id, binding_name, source_type, workflow_name, idempotency_key, run_at,
+					status, created_at, updated_at, completed_at, progress_json
+				) VALUES (?, ?, 'inline', 'packageCheck', ?, ?, 'complete', ?, ?, ?, ?)`,
+					id,
+					dynamicBinding,
+					key,
+					at,
+					at,
+					at,
+					at,
+					progress,
+				)
+			}
+		},
+		(state) => {
+			expect(columnNames(state, 'workflow_projections')).toContain(
+				'is_package_build',
+			)
+			expect(columnNames(state, 'build_check_deliveries')).toContain(
+				'delivery_id',
+			)
+		},
+	)
+	const rpc = runLogRpc({ env, userId: owner })
+	const read = (id: string) =>
+		rpc.readBuildSnapshot({ owner, id, includeAttempts: true })
+	expect((await read('built-in'))?.run).toMatchObject({
+		state: 'passed',
+		repo: 'demo',
+		ended: at,
+	})
+	expect(await read('user')).toBeNull()
+	expect(await rpc.getWorkflowProjection({ id: 'user' })).toMatchObject({
+		idempotencyKey: 'custom-key',
+		status: 'complete',
+	})
+})
+
+test.each([33, 36])(
+	'upgrading build history from v%i preserves workflow cursors and accepts check receipts',
+	async (version) => {
+		const owner = uniqueUserId('build-upgrade')
+		const id = 'build-upgrade'
+		await upsertWorkflow(owner, id, {
+			workflowName: 'packageCheck',
+			isPackageBuild: true,
+			status: 'running',
+		})
+		const rpc = runLogRpc({ env, userId: owner })
+		await rpc.appendBuildOutput({
+			id,
+			entries: [{ source: 'check', level: 'info', message: 'Existing line' }],
+		})
+		const input = { owner, id, includeAttempts: true }
+		const before = await rpc.readBuildSnapshot(input)
+		await runInDurableObject(
+			runLogStub(owner),
+			async (instance: RunLog, state) => {
+				const sql = state.storage.sql
+				sql.exec('DROP TABLE build_check_deliveries')
+				sql.exec(
+					"UPDATE run_log_meta SET value = ? WHERE key = 'schema_version'",
+					version,
+				)
+				const prototype = Object.getPrototypeOf(instance) as {
+					initializeSchema: () => void
+				}
+				prototype.initializeSchema.call(instance)
+				expect(schemaVersion(state)).toBe(runLogSchemaVersion)
+				expect(
+					sql.exec('SELECT * FROM build_check_deliveries').toArray(),
+				).toEqual([])
+			},
+		)
+		const after = await rpc.readBuildSnapshot(input)
+		expect(after?.events).toEqual(before?.events)
+		expect(after?.events[0]?.output?.[0]?.message).toBe('Existing line')
+	},
+)
+
+test('a provider ticket follows only its assigned publish and wakes the waiter on seal', async () => {
+	const owner = uniqueUserId('provider')
+	const rpc = runLogRpc({ env, userId: owner })
+	const workflowId = 'provider-workflow'
+	const id = 'pb_123456789012345678901234'
+	const commit = 'c'.repeat(40)
+	const route = {
+		type: 'provider' as const,
+		id,
+		workflowId,
+		packageId: 'pkg',
+		sourceId: 'src',
+		commit,
+	}
+	await upsertWorkflow(owner, workflowId, {
+		workflowName: 'packagePublishExternalPush',
+		isPackageBuild: true,
+		status: 'running',
+		packageId: route.packageId,
+		sourceId: route.sourceId,
+		enqueuedCommit: commit,
+	})
+	const write = {
+		id,
+		offset: 0,
+		entries: [
+			{
+				source: 'builder' as const,
+				level: 'log' as const,
+				message: 'built release.js',
+			},
+		],
+	}
+	expect(
+		await rpc.updateBuildUpload({ ...route, commit: 'a'.repeat(40) }),
+	).toBe(false)
+	await rpc.appendBuildOutput(write)
+	const read = () =>
+		rpc.readBuildSnapshot({ id: workflowId, owner, includeAttempts: true })
+	expect((await read())!.events).toEqual([])
+	expect(await rpc.updateBuildUpload(route)).toBe(true)
+	await rpc.appendBuildOutput(write)
+	await rpc.appendBuildOutput(write)
+	expect((await read())!.events).toMatchObject([{ output: write.entries }])
+	expect((await rpc.listBuilds({ owner, limit: 30 })).records).toHaveLength(1)
+	const waiting = rpc.waitForProviderUpload({ id })
+	await rpc.updateBuildUpload({ type: 'provider_done', id })
+	expect(await waiting).toBe(true)
+	expect(await rpc.waitForProviderUpload({ id })).toBe(false)
+	await rpc.appendBuildOutput({ ...write, offset: 1 })
+	expect((await read())!.events).toHaveLength(1)
 })

@@ -4,6 +4,8 @@ import { parseSessionInfo } from '#client/session.ts'
 import { useAppLauncher } from '../app-launch.ts'
 import { MobileAppTabs } from '../components/mobile-app.tsx'
 import { PackageRepoHeader } from '../components/package-repo-nav.tsx'
+import { PackageSourceLines } from '../components/package-source-lines.tsx'
+import { plainHighlightedCode } from '#universal/highlighted-code.ts'
 import { WorkspaceAppContext } from '../workspace-layout-context.ts'
 import { WorkspaceLayout } from '../components/workspace-layout.tsx'
 import {
@@ -800,6 +802,57 @@ const uiGallerySections: ReadonlyArray<{
 		id: 'package-app-links',
 		title: 'Package app links',
 		render: () => <GalleryPackageAppLinks />,
+	},
+	{
+		id: 'package-source-lines',
+		title: 'Source line links',
+		render: () => (
+			<>
+				<GalleryRow label="Plain text">
+					<PackageSourceLines
+						line={2}
+						highlighted={plainHighlightedCode(
+							'dist/\ncoverage/\nnode_modules/',
+						)}
+					/>
+				</GalleryRow>
+				<GalleryRow label="TypeScript">
+					<PackageSourceLines
+						wrapLines
+						line={3}
+						highlighted={{
+							lang: 'typescript',
+							plain: false,
+							code: 'export function total(items: number[]) {\n  const sum = items.reduce((a, b) => a + b, 0)\n  return sum\n}',
+							lines: [
+								[
+									{
+										content: 'export function ',
+										style: {
+											color: colors.primaryText,
+											'--highlight-dark': colors.primaryText,
+										},
+									},
+									{ content: 'total(items: number[]) {' },
+								],
+								[{ content: '  const sum = items.reduce((a, b) => a + b, 0)' }],
+								[
+									{
+										content: '  return ',
+										style: {
+											color: colors.primaryText,
+											'--highlight-dark': colors.primaryText,
+										},
+									},
+									{ content: 'sum' },
+								],
+								[{ content: '}' }],
+							],
+						}}
+					/>
+				</GalleryRow>
+			</>
+		),
 	},
 	{
 		id: 'workspace-switcher',

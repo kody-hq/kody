@@ -1,3 +1,5 @@
+export const workflowStatusRefreshTtlMs = 30_000
+
 export type WorkflowRunStatus =
 	| 'queued'
 	| 'running'

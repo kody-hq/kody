@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { buildsHref } from '#universal/builds.ts'
 import { RecordBackLink } from './record-navigation.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
@@ -417,6 +418,11 @@ export function AccountWorkflowsPage({
 					<section css={recordBodyCss}>
 						<div css={{ display: 'grid', gap: spacing.xs }}>
 							<h1 css={cardTitleCss}>{detail.workflowName}</h1>
+							{detail.isPackageBuild ? (
+								<TextLink href={buildsHref(orgSlug ?? username, {}, detail.id)}>
+									View pipeline and logs
+								</TextLink>
+							) : null}
 							{renderInlineWorkflowNameSubtitle({
 								displayedName: detail.workflowName,
 								idempotencyKey: detail.idempotencyKey,

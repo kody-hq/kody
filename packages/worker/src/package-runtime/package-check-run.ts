@@ -1,3 +1,4 @@
+import { checkCoverage } from '#universal/package-check-coverage.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -89,6 +90,7 @@ type PackageCheckPrepareStub = {
 }
 
 type ExistingPackage = {
+	kodyId: string
 	packageId: string
 	name: string
 	source: Pick<EntitySourceRow, 'id' | 'manifest_path' | 'source_root'>
@@ -111,6 +113,7 @@ async function findExistingPackage(input: {
 		})
 		return {
 			packageId: existing.packageId,
+			kodyId: existing.kodyId,
 			name: existing.name,
 			source: {
 				id: existing.source.id,
@@ -139,6 +142,7 @@ export async function runPackageCheckWorkflow(input: {
 	/** Caller the run acts as, for the unmappable-credentials notice. */
 	request: RequestContext | null
 	step: StepRunner
+	waitUntil: (work: Promise<unknown>) => void
 	reportProgress: (progress: WorkflowProjectionProgress) => Promise<void>
 }): Promise<PackageCheckRunSummary> {
 	const { env, userId, params, step } = input
@@ -152,9 +156,14 @@ export async function runPackageCheckWorkflow(input: {
 		)
 	}
 	const artifactRunner = createIsolatedArtifactRebuildRunner(env)
+	let checkRepo: string | undefined
 	const progress = async (value: WorkflowProjectionProgress) => {
-		// Progress is advisory; a failed write must not fail the check.
-		await input.reportProgress(value).catch(() => {})
+		// A failed progress write must not fail the check.
+		try {
+			await input.reportProgress(checkRepo ? { ...value, checkRepo } : value)
+		} catch (error) {
+			reportHandledError('package-check-progress', error)
+		}
 	}
 	const finish = async (result: Omit<PackageCheckRunResult, 'kind'>) =>
 		await step('store check result', async () => {
@@ -174,6 +183,15 @@ export async function runPackageCheckWorkflow(input: {
 				{ label: 'bucket.delete', timeoutMs: outboundTimeoutMs.r2 },
 				() => bucket.delete(uploadKey),
 			)
+			await progress({
+				phase: result.ok ? 'checks_passed' : 'checks_failed',
+				message: result.ok
+					? 'All checks passed.'
+					: result.checks
+							.filter((check) => !check.ok)
+							.map((check) => check.kind)
+							.join(', ') + ' failed.',
+			})
 			return {
 				ok: result.ok,
 				package_name: result.package_name,
@@ -181,8 +199,9 @@ export async function runPackageCheckWorkflow(input: {
 			}
 		})
 
-	await progress({ phase: 'prepare', message: 'Reading the uploaded tree.' })
 	const prepared = await step('prepare uploaded tree', async () => {
+		await progress({ phase: 'prepare', message: 'Reading the uploaded tree.' })
+
 		const stub = env.REPO_SESSION.get(
 			env.REPO_SESSION.idFromName(
 				`package-check-prepare-${userId}-${crypto.randomUUID()}`,
@@ -217,13 +236,16 @@ export async function runPackageCheckWorkflow(input: {
 				packageName: prepared.packageName,
 			}),
 		)
-		await progress({
-			phase: 'checks',
-			message: `Running publish checks on ${prepared.fileCount} files.`,
-		})
+		checkRepo = existing?.kodyId
 		const checks = await step('run publish checks', async () => {
+			await progress({
+				phase: 'checks',
+				message: `Running publish checks on ${prepared.fileCount} ${prepared.fileCount === 1 ? 'file' : 'files'}.`,
+			})
+
 			const result = await bindPublishHeavyWork({
 				runner: workRunner,
+				build: { id: input.workflowId, checkRepo },
 				stagingKey: prepared.stagingKey,
 				userId,
 			}).runChecks({
@@ -241,6 +263,15 @@ export async function runPackageCheckWorkflow(input: {
 					: {}),
 				...(skipArtifactBuild ? { typecheckRanOffWorker: true } : {}),
 			})
+			const completed = result.results.filter((check) => {
+				const outcome = checkCoverage(check)
+				return outcome === 'failed' || outcome === 'passed'
+			})
+			if (completed.length)
+				await progress({
+					phase: 'checks_summary',
+					message: `${completed.filter((check) => check.ok).length} of ${completed.length} package checks passed.`,
+				})
 			return { ok: result.ok, results: result.results }
 		})
 		const results = [...checks.results]
@@ -272,8 +303,11 @@ export async function runPackageCheckWorkflow(input: {
 					? 'Finding artifacts unchanged since the published commit.'
 					: 'Building runtime artifacts.',
 			})
-			const built = await step('build runtime artifacts', async () =>
-				runPackageCheckArtifactBuild({
+			const built = await step('build runtime artifacts', async () => {
+				const { targets } = (
+					await import('#worker/run-records/build-progress.ts')
+				).buildCheckReporter(env, userId, { id: input.workflowId })
+				return runPackageCheckArtifactBuild({
 					runner: artifactRunner,
 					stagingKey: artifactStagingKey,
 					manifestContent,
@@ -289,15 +323,20 @@ export async function runPackageCheckWorkflow(input: {
 								reuseSource: existing.source,
 							}
 						: {}),
-					onChunkDone: async ({ done, total }) =>
-						progress({
-							phase: 'artifact_build',
-							message: `Built ${done} of ${total} artifact chunks.`,
-							done,
-							total,
-						}),
-				}),
-			)
+					onTargets: async (chunk, outcome) => {
+						input.waitUntil(targets(chunk, outcome))
+					},
+					onChunkDone: ({ done, total }) =>
+						input.waitUntil(
+							progress({
+								phase: 'artifact_build',
+								message: `Built ${done} of ${total} artifact chunks.`,
+								done,
+								total,
+							}),
+						),
+				})
+			})
 			results[deferredIndex] = built
 			if (!built.ok) ok = false
 		}
@@ -305,8 +344,9 @@ export async function runPackageCheckWorkflow(input: {
 		// the run errors instead of reading as checks the author must fix.
 		const checksError = ok ? null : createRepoChecksError(results)
 		if (checksError instanceof RepoChecksPlatformError) throw checksError
-		await progress({ phase: 'finish', message: 'Collecting notices.' })
 		const notices = await step('collect notices', async () => {
+			await progress({ phase: 'finish', message: 'Collecting notices.' })
+
 			const unmappable = existing
 				? knownUnmappableCredentials(
 						await loadOnePackageUnmappableCredentials({

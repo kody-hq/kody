@@ -116,6 +116,7 @@ async function runDeferred(
 	files: Map<string, string>,
 	env: Env | null = {} as Env,
 	deferBundleCheckToRebuild = true,
+	onCheckBatch?: Parameters<typeof runRepoChecks>[0]['onCheckBatch'],
 ) {
 	setupDefaultBundleMocks()
 	const snapshot = { read: vi.fn((path: string) => files.get(path) ?? null) }
@@ -142,6 +143,7 @@ async function runDeferred(
 		userId: ownerIdFromStored('user-123'),
 		phaseTimings,
 		deferBundleCheckToRebuild,
+		onCheckBatch,
 	})
 	return { result, phaseTimings, getSemanticDiagnostics }
 }
@@ -764,15 +766,16 @@ test('large packages typecheck in chunks of isolates so one isolate never checks
 		...sources,
 		['src/job.ts', 'export default async () => ({ ok: true })\n'],
 	])
+	const gate = Promise.withResolvers<void>()
 	const stub = {
-		runIsolatedCheckPhase: vi.fn(async (request: Record<string, unknown>) =>
-			request.phase === 'typecheck' &&
-			(request.typecheckTargets as Array<{ path: string }>).some(
-				(target) => target.path === 'src/e44.ts',
-			)
+		runIsolatedCheckPhase: vi.fn(async (request: Record<string, unknown>) => {
+			const targets = request.typecheckTargets as Array<{ path: string }>
+			if (targets.some((target) => target.path === 'src/e0.ts'))
+				await gate.promise
+			return targets.some((target) => target.path === 'src/e44.ts')
 				? { ok: false, message: 'src/e44.ts bad type' }
-				: { ok: true, message: 'ok' },
-		),
+				: { ok: true, message: 'ok' }
+		}),
 	}
 	const env = {
 		REPO_SESSION: {
@@ -786,7 +789,21 @@ test('large packages typecheck in chunks of isolates so one isolate never checks
 		},
 	} as unknown as Env
 
-	const { result } = await runDeferred(files, env)
+	const onBatch = vi.fn(async () => {})
+	const pending = runDeferred(files, env, true, onBatch)
+	try {
+		await vi.waitFor(() =>
+			expect(onBatch).toHaveBeenCalledWith(
+				expect.objectContaining({ kind: 'typecheck', total: 3 }),
+				{ ok: false, message: 'src/e44.ts bad type' },
+			),
+		)
+		expect(onBatch).toHaveBeenCalledTimes(2)
+	} finally {
+		gate.resolve()
+	}
+	const { result } = await pending
+	expect(onBatch).toHaveBeenCalledTimes(3)
 
 	const typecheckCalls = stub.runIsolatedCheckPhase.mock.calls
 		.map(([request]) => request)

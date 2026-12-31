@@ -1,4 +1,34 @@
 import {
+	initializeBuildHistory,
+	recordBuildUpload,
+	relatedBuild,
+	resolvePendingUploads,
+	type BuildUploadChange,
+} from './build-uploads.ts'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { runLogDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
+import { isUploadBuild } from '#universal/builds.ts'
+import {
+	buildOutputBatchSize,
+	buildOutputBudget,
+	buildOutputCutoff,
+	buildOutputRetentionMs,
+	decodeBuildEvent,
+	maskConsoleEntry,
+	redactBuildText,
+	type BuildEvent,
+	type BuildOutputBatch,
+	type StoredBuildOutput,
+	type StoredBuildEvent,
+} from './build-output.ts'
+import {
+	buildAttempts,
+	buildWorkflowPredicate,
+	previousSuccessfulBuild,
+	queryBuilds,
+	type BuildListInput,
+} from './build-history.ts'
+import {
 	meterNamedWrites,
 	withWriteAttribution,
 } from '#worker/usage/write-scope.ts'
@@ -186,7 +216,7 @@ const metaRunDayCountsSinceKey = 'run_day_counts_since'
 /** YYYYMMDD coverage floor for warm v27→v28 durable execution counts. Fresh DOs omit this. */
 const metaExecutionCountsSinceKey = 'execution_counts_since'
 /** Bump when initializeSchema's DDL set changes; warm objects skip DDL. */
-export const runLogSchemaVersion = 30
+export const runLogSchemaVersion = 37
 
 function utcDayToMetaInt(day: string): number {
 	return Number(day.replaceAll('-', ''))
@@ -273,6 +303,7 @@ const exportJobRunObservabilityCursorPrefix = 'job-run-observability:'
 const exportPackageRunSuccessesCursorPrefix = 'package-run-successes:'
 const exportActivationMilestonesCursorPrefix = 'activation-milestones:'
 const exportSkillReadsCursorPrefix = 'skill-reads:'
+const exportBuildEventsCursorPrefix = 'build-events:'
 
 const platformInterruptTriageNote =
 	'auto-ignored: idempotent scheduler or delivery queue will retry'
@@ -450,6 +481,22 @@ type ExportRunsInput = {
 	startAfter?: string | null
 }
 
+type BuildEventRecord = BuildEvent & {
+	workflowId: string | null
+	uploadId?: string | null
+	upload?: {
+		origin: string
+		repo: string
+		packageId: string
+		sourceId: string
+		commit: string
+		progress: WorkflowProjectionProgress
+		publishId: string | null
+		expiresAt: string
+		status: string
+	}
+}
+
 export type ExportRunsResult = {
 	runs: Array<RunRecord>
 	logs: Array<RunRecordLog>
@@ -459,6 +506,7 @@ export type ExportRunsResult = {
 	packageRunSuccesses: Array<PackageRunSuccessRecord>
 	activationMilestones: Array<ActivationMilestoneRecord>
 	skillReads: Array<SkillReadEvent>
+	buildEvents: Array<BuildEventRecord>
 	nextStartAfter: string | null
 	truncated: boolean
 }
@@ -842,6 +890,9 @@ function mapWorkflowProjectionRow(
 			row['source_revision'],
 		),
 		progress: parseWorkflowProjectionProgress(row['progress_json']),
+		...(row['is_package_build'] != null
+			? { isPackageBuild: row['is_package_build'] === 1 }
+			: {}),
 	}
 }
 
@@ -921,6 +972,10 @@ function clampMetadataJson(metadataJson: string) {
 }
 
 class RunLogBase extends DurableObject<Env> {
+	private readonly buildListeners = new Map<string | null, Set<() => void>>()
+	// An isolate restart invalidates old cursors and triggers a fresh list.
+	private buildRevision = crypto.randomUUID()
+
 	/**
 	 * In-isolate cache: once we know an alarm is scheduled, hot finishes skip
 	 * getAlarm/setAlarm. Cleared when a pass self-terminates with no rows left
@@ -1212,7 +1267,8 @@ class RunLogBase extends DurableObject<Env> {
 				enqueued_commit TEXT,
 				source_revision TEXT,
 				progress_json TEXT,
-				retry_hint TEXT
+				retry_hint TEXT,
+				is_package_build INTEGER
 			)
 		`)
 		this.sql.exec(`
@@ -1233,6 +1289,25 @@ class RunLogBase extends DurableObject<Env> {
 		if (installedVersion != null && installedVersion < 26) {
 			this.migrateWorkflowProjectionRetryHintForV26()
 		}
+		if (
+			installedVersion != null &&
+			installedVersion < 32 &&
+			!this.sql
+				.exec('PRAGMA table_info(workflow_projections)')
+				.toArray()
+				.some((row) => row['name'] === 'is_package_build')
+		) {
+			this.sql.exec(
+				'ALTER TABLE workflow_projections ADD COLUMN is_package_build INTEGER',
+			)
+		}
+		initializeBuildHistory(this.sql, installedVersion)
+		this.sql.exec(
+			`CREATE INDEX IF NOT EXISTS idx_builds_created ON workflow_projections(created_at DESC, id DESC) WHERE ${buildWorkflowPredicate}`,
+		)
+		this.sql.exec(
+			`CREATE INDEX IF NOT EXISTS idx_build_attempts ON runs(workflow_id, started_at DESC, id DESC) WHERE surface = 'workflow' AND workflow_id IS NOT NULL`,
+		)
 		this.sql.exec(
 			`CREATE INDEX IF NOT EXISTS idx_workflow_projections_created
 			ON workflow_projections(created_at DESC, id DESC)`,
@@ -2687,6 +2762,29 @@ class RunLogBase extends DurableObject<Env> {
 			}
 		}
 
+		const uploadExpiry = this.sql
+			.exec<{ expires_at: string }>(
+				'SELECT expires_at FROM build_uploads WHERE completed_at IS NULL ORDER BY expires_at LIMIT 1',
+			)
+			.toArray()[0]
+		if (uploadExpiry) consider(Date.parse(uploadExpiry.expires_at))
+		const uploadDone = this.sql
+			.exec<{ completed_at: string }>(
+				'SELECT completed_at FROM build_uploads WHERE completed_at IS NOT NULL ORDER BY completed_at LIMIT 1',
+			)
+			.toArray()[0]
+		if (uploadDone)
+			consider(
+				Date.parse(uploadDone.completed_at) + workflowProjectionRetentionMs,
+			)
+		const oldestOutput = this.sql
+			.exec<{ at: string }>(
+				'SELECT at FROM build_events WHERE output_json IS NOT NULL ORDER BY at LIMIT 1',
+			)
+			.toArray()[0]
+		if (oldestOutput)
+			consider(Date.parse(oldestOutput.at) + buildOutputRetentionMs)
+
 		const oldestStaleCreatingProjection = this.sql
 			.exec<{ updated_at: string }>(
 				`SELECT updated_at FROM workflow_projections
@@ -2824,6 +2922,13 @@ class RunLogBase extends DurableObject<Env> {
 
 		this.pruneInvocationLedgerForRetention()
 		this.pruneWorkflowProjectionsForRetention()
+		// Keep the cursor and line count so old links never point at a different line.
+		this.sql.exec(
+			`UPDATE build_events SET output_json = NULL WHERE seq IN (
+				SELECT seq FROM build_events WHERE output_json IS NOT NULL AND at <= ? ORDER BY at LIMIT 256
+			)`,
+			buildOutputCutoff(),
+		)
 		this.pruneRunDayCountsForRetention()
 		this.setFinishesSinceRetention(0)
 		return { runDeletes: expired.length + excessIds.length }
@@ -2879,6 +2984,12 @@ class RunLogBase extends DurableObject<Env> {
 		const cutoff = new Date(
 			Date.now() - workflowProjectionRetentionMs,
 		).toISOString()
+		this.sql.exec(
+			`DELETE FROM build_uploads WHERE id IN (
+			SELECT id FROM build_uploads WHERE completed_at < ? ORDER BY completed_at LIMIT ?)`,
+			cutoff,
+			maxWorkflowProjectionAgeDeletesPerPass,
+		)
 		for (const status of workflowProjectionTerminalStatuses) {
 			this.sql.exec(
 				`DELETE FROM workflow_projections
@@ -2968,6 +3079,7 @@ class RunLogBase extends DurableObject<Env> {
 
 	async alarm(): Promise<void> {
 		this.lastRetentionPassAtMs = Date.now()
+		await this.reconcileBuildUploads()
 		const { runDeletes } = this.enforceRetention()
 		const overCap = this.getRunCount() > runRecordMaxRunsPerUser
 		const next = this.nextRetentionDueAtMs()
@@ -4339,8 +4451,8 @@ class RunLogBase extends DurableObject<Env> {
 				id, binding_name, source_type, package_id, kody_id, source_id,
 				workflow_name, export_name, idempotency_key, run_at, plan_date,
 				status, created_at, updated_at, completed_at, last_error,
-				retry_hint, enqueued_commit, source_revision
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				retry_hint, enqueued_commit, source_revision, is_package_build
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				status = excluded.status,
 				updated_at = excluded.updated_at,
@@ -4381,6 +4493,7 @@ class RunLogBase extends DurableObject<Env> {
 			input.lastError == null ? null : (input.retryHint ?? null),
 			input.enqueuedCommit ?? null,
 			input.sourceRevision ?? null,
+			input.isPackageBuild == null ? null : Number(input.isPackageBuild),
 			...workflowProjectionTerminalStatuses,
 			...workflowProjectionTerminalStatuses,
 		)
@@ -4390,6 +4503,7 @@ class RunLogBase extends DurableObject<Env> {
 		input: WorkflowProjectionUpsertInput,
 	): Promise<{ ok: true }> {
 		this.writeWorkflowProjectionRow(input)
+		this.notifyBuildListeners(input.id, input.isPackageBuild === true)
 		// Terminal projections create future age-prune work.
 		this.retentionIdleConfirmed = false
 		await this.ensureRetentionAlarm()
@@ -4404,12 +4518,476 @@ class RunLogBase extends DurableObject<Env> {
 		id: string
 		progress: WorkflowProjectionProgress
 	}): Promise<{ ok: true }> {
+		const active = `completed_at IS NULL AND COALESCE(status, '') NOT IN (${workflowProjectionTerminalStatuses.map(() => '?').join(', ')})`
 		this.sql.exec(
-			`UPDATE workflow_projections SET progress_json = ? WHERE id = ?`,
+			`UPDATE workflow_projections SET progress_json = ? WHERE id = ? AND ${active}`,
 			JSON.stringify(input.progress),
 			input.id,
+			...workflowProjectionTerminalStatuses,
 		)
+		const event = this.sql.exec(
+			`INSERT INTO build_events(workflow_id, at, phase, message)
+			SELECT id, ?, ?, ? FROM workflow_projections WHERE id = ? AND ${active} AND is_package_build IS NOT 0 AND ${buildWorkflowPredicate}`,
+			new Date().toISOString(),
+			input.progress.phase,
+			truncateUtf8(input.progress.message, 4096),
+			input.id,
+			...workflowProjectionTerminalStatuses,
+		)
+		this.notifyBuildListeners(input.id, event.rowsWritten > 0)
 		return { ok: true }
+	}
+
+	private async reconcileBuildUploads(publishingId?: string) {
+		const changes = await resolvePendingUploads(
+			this.sql,
+			this.env.APP_DB,
+			(owner) =>
+				this.ctx.id.equals(
+					this.env.RUN_LOG.idFromName(
+						runLogDurableObjectName(ownerIdFromStored(owner)),
+					),
+				),
+			publishingId,
+		)
+		for (const change of changes) {
+			// A concurrent seal or failure can finish the record during the read.
+			if (
+				this.ctx.storage.transactionSync(() =>
+					recordBuildUpload(this.sql, change),
+				)
+			)
+				this.notifyBuildListeners(change.id, true)
+		}
+	}
+
+	async updateBuildUpload(input: BuildUploadChange) {
+		if (input.type === 'published') await this.reconcileBuildUploads(input.id)
+		if (
+			!this.ctx.storage.transactionSync(() =>
+				recordBuildUpload(this.sql, input),
+			)
+		) {
+			// A timed-out failure marker may already have committed. A retry
+			// acknowledges that terminal state without appending another event.
+			return (
+				input.type === 'failed' &&
+				this.sql
+					.exec(
+						"SELECT 1 FROM build_uploads WHERE id = ? AND status = 'errored'",
+						input.id,
+					)
+					.toArray().length > 0
+			)
+		}
+		this.notifyBuildListeners(
+			input.id,
+			input.type !== 'provider' && input.type !== 'provider_done',
+		)
+		if (input.type === 'published') this.notifyBuildListeners(input.workflowId)
+		if (input.type === 'start') {
+			this.retentionIdleConfirmed = false
+			this.retentionAlarmArmed = false
+			await this.ensureRetentionAlarm()
+		}
+		return true
+	}
+
+	async waitForProviderUpload(input: { id: string }) {
+		if (
+			!this.sql
+				.exec('SELECT 1 FROM build_provider_routes WHERE id = ?', input.id)
+				.toArray().length
+		)
+			return false
+		await this.waitForBuildChange(input.id, 5000)
+		return true
+	}
+
+	/** Revoke previously printed values before a capability saves them as
+	 * secrets. IDs are random per line. Neither the RPC nor the mask table
+	 * contains the value. Keep seq, output_lines and output_cost unchanged. */
+	async redactBuildOutput(input: { id: string; keys: Array<string> }) {
+		if (!input.keys.length) return
+		const { id, keys } = input
+		const revoked = new Set(keys)
+		this.ctx.storage.transactionSync(() => {
+			const inserted = this.sql.exec(
+				`INSERT OR IGNORE INTO build_output_masks(workflow_id, console_key)
+				 SELECT ?, value FROM json_each(?)`,
+				id,
+				JSON.stringify(keys),
+			)
+			if (!inserted.rowsWritten) return
+			const rows = this.sql
+				.exec<{ seq: number; output_json: string }>(
+					'SELECT seq, output_json FROM build_events WHERE workflow_id = ? AND output_json IS NOT NULL',
+					id,
+				)
+				.toArray()
+			for (const row of rows) {
+				const entries = JSON.parse(row.output_json) as Array<StoredBuildOutput>
+				let changed = false
+				for (const [index, entry] of entries.entries()) {
+					if (!entry.consoleKey || !revoked.has(entry.consoleKey)) continue
+					entries[index] = maskConsoleEntry(entry)
+					changed = true
+				}
+				if (changed)
+					this.sql.exec(
+						'UPDATE build_events SET output_json = ? WHERE seq = ?',
+						JSON.stringify(entries),
+						row.seq,
+					)
+			}
+		})
+		this.notifyBuildListeners(id)
+	}
+
+	/** Console output shares the progress cursor, never the public progress JSON. */
+	async appendBuildOutput(input: BuildOutputBatch) {
+		if (!input.entries.length || input.entries.length > buildOutputBatchSize)
+			return false
+		// Keep the journal and the replay cursor in one transaction. A failed
+		// response after commit can then be retried without duplicating output.
+		const result = this.ctx.storage.transactionSync(() =>
+			this.storeBuildOutput(input),
+		)
+		if (typeof result === 'boolean') return result
+		this.notifyBuildListeners(result.id, !!input.upload)
+		if (result.first) {
+			this.retentionIdleConfirmed = false
+			this.retentionAlarmArmed = false
+			await this.ensureRetentionAlarm()
+		}
+		return true
+	}
+
+	private storeBuildOutput(input: BuildOutputBatch) {
+		// A ticket can select only its own pre-publish record or the publish
+		// that created it. The HTTP body never identifies a workflow.
+		const route =
+			!input.contextRunId && input.offset != null && input.id.startsWith('pb_')
+				? this.sql
+						.exec<{ workflow_id: string; output_offset: number }>(
+							'SELECT workflow_id, output_offset FROM build_provider_routes WHERE id = ?',
+							input.id,
+						)
+						.toArray()[0]
+				: undefined
+		const id = route?.workflow_id ?? input.id
+		const upload = id.startsWith('pb_')
+		const column = upload ? 'upload_id' : 'workflow_id'
+		const costQuery = `SELECT (SELECT output_cost FROM build_events WHERE ${column} = ?
+				AND output_cost IS NOT NULL ORDER BY seq DESC LIMIT 1) AS cost`
+		const row = upload
+			? this.sql
+					.exec<{ cost: number | null; output_offset: number }>(
+						`${costQuery}, output_offset FROM build_uploads WHERE id = ? AND completed_at IS NULL
+					AND expires_at > ? AND (? IS NULL OR origin = ?)`,
+						id,
+						id,
+						new Date().toISOString(),
+						input.offset ?? null,
+						input.contextRunId ? 'context' : 'cli',
+					)
+					.toArray()[0]
+			: this.sql
+					.exec<{ cost: number | null }>(
+						`${costQuery} FROM workflow_projections WHERE id = ? AND is_package_build = 1
+					AND ${buildWorkflowPredicate} AND completed_at IS NULL
+					AND COALESCE(status, '') NOT IN (${workflowProjectionTerminalStatuses.map(() => '?').join(', ')})`,
+						id,
+						id,
+						...workflowProjectionTerminalStatuses,
+					)
+					.toArray()[0]
+		// A final upload can race an outstanding batch. An already sealed
+		// upload has nothing left to retry and must not accept more lines.
+		if (!row)
+			return (
+				upload &&
+				!input.contextRunId &&
+				this.sql
+					.exec(
+						"SELECT 1 FROM build_uploads WHERE id = ? AND origin = 'cli' AND status = 'complete'",
+						id,
+					)
+					.toArray().length > 0
+			)
+		const { offset, contextRunId } = input
+		let fresh = input.entries
+		if (contextRunId && offset == null) return false
+		if (offset != null) {
+			const next = offset + fresh.length
+			const context = contextRunId
+				? this.sql
+						.exec<{ destination: string | null; output_offset: number }>(
+							`SELECT ${column} AS destination, output_offset FROM build_context_cursors WHERE run_id = ?`,
+							contextRunId,
+						)
+						.toArray()[0]
+				: undefined
+			if (context && context.destination !== id) return false
+			const cursor = contextRunId
+				? (context?.output_offset ?? 0)
+				: (route?.output_offset ??
+					('output_offset' in row ? row.output_offset : null))
+			if (typeof cursor !== 'number' || offset > cursor) return false
+			if (next <= cursor) return true
+			fresh = fresh.slice(cursor - offset)
+			if (contextRunId) {
+				this.sql.exec(
+					`INSERT INTO build_context_cursors(run_id, ${column}, output_offset)
+					 VALUES(?, ?, ?) ON CONFLICT(run_id) DO UPDATE SET output_offset = excluded.output_offset`,
+					contextRunId,
+					id,
+					next,
+				)
+			} else {
+				const table = route ? 'build_provider_routes' : 'build_uploads'
+				this.sql.exec(
+					`UPDATE ${table} SET output_offset = ? WHERE id = ?`,
+					next,
+					input.id,
+				)
+			}
+		}
+		let cost = row.cost ?? 0
+		let lines = 0
+		const keys = fresh.flatMap((entry) =>
+			entry.consoleKey ? [entry.consoleKey] : [],
+		)
+		const revoked = keys.length
+			? new Set(
+					this.sql
+						.exec<{ console_key: string }>(
+							'SELECT console_key FROM build_output_masks WHERE workflow_id = ? AND console_key IN (SELECT value FROM json_each(?))',
+							id,
+							JSON.stringify(keys),
+						)
+						.toArray()
+						.map((row) => row.console_key),
+				)
+			: undefined
+		const entries: Array<StoredBuildOutput> = []
+		for (const { checkDeliveryId, ...raw } of fresh) {
+			if (cost >= buildOutputBudget) break
+			if (
+				checkDeliveryId &&
+				raw.check &&
+				!upload &&
+				!this.sql.exec(
+					'INSERT OR IGNORE INTO build_check_deliveries(workflow_id, delivery_id) VALUES (?, ?)',
+					id,
+					checkDeliveryId,
+				).rowsWritten
+			)
+				continue
+			const entry =
+				raw.consoleKey && revoked?.has(raw.consoleKey)
+					? maskConsoleEntry(raw)
+					: raw
+			const message = truncateUtf8(
+				redactBuildText(entry.message),
+				runRecordMaxTextBytes,
+			)
+			const output = { ...entry, message }
+			const count = message.split('\n').length
+			// Charge for tiny lines too. A process printing blank lines must
+			// not grow an unbounded replay or bypass the browser's row limit.
+			cost += Math.max(
+				textEncoder.encode(JSON.stringify(output)).length + 1,
+				count * 256,
+			)
+			if (cost >= buildOutputBudget) {
+				entries.push({
+					source: 'executor',
+					level: 'warn',
+					message:
+						'Live output limit reached. Kody stopped recording new lines.',
+				})
+				lines++
+				break
+			}
+			entries.push(output)
+			lines += count
+		}
+		// Keep the transport cursor moving even after the private log is
+		// full. A later, validated upload count still belongs on the timeline.
+		const progress = input.upload
+		if (!entries.length && !progress) return true
+		const asset = progress?.unit === 'asset'
+		const phase = progress
+			? asset
+				? 'asset_upload'
+				: 'builder_upload'
+			: 'output'
+		const unit = asset ? 'asset' : 'chunk'
+		const message = progress
+			? progress.total === 0
+				? 'Reusing all uploaded ' + unit + 's.'
+				: progress.done +
+					' of ' +
+					progress.total +
+					' ' +
+					unit +
+					(progress.total === 1 ? ' uploaded.' : 's uploaded.')
+			: ''
+		if (progress) {
+			const table = upload ? 'build_uploads' : 'workflow_projections'
+			this.sql.exec(
+				`UPDATE ${table} SET progress_json = json_set(COALESCE(progress_json,'{}'),
+				'$.phase', ?, '$.message', ?, '$.done', ?, '$.total', ?) WHERE id = ?`,
+				phase,
+				message,
+				progress.done,
+				progress.total,
+				id,
+			)
+		}
+		this.sql.exec(
+			`INSERT INTO build_events(${column}, at, phase, message, output_json, output_lines, output_cost)
+			 VALUES(?, ?, ?, ?, ?, ?, ?)`,
+			id,
+			new Date().toISOString(),
+			phase,
+			message,
+			entries.length ? JSON.stringify(entries) : null,
+			lines || null,
+			cost,
+		)
+		return { id, first: row.cost == null }
+	}
+
+	private notifyBuildListeners(id: string, listChanged = false) {
+		for (const wake of this.buildListeners.get(id) ?? []) wake()
+		if (listChanged) {
+			this.buildRevision = crypto.randomUUID()
+			for (const wake of this.buildListeners.get(null) ?? []) wake()
+		}
+	}
+
+	private async waitForBuildChange(id: string | null, timeoutMs = 8000) {
+		await new Promise<void>((resolve) => {
+			const listeners = this.buildListeners.get(id) ?? new Set<() => void>()
+			const wake = () => {
+				clearTimeout(timer)
+				listeners.delete(wake)
+				if (!listeners.size) this.buildListeners.delete(id)
+				resolve()
+			}
+			const timer = setTimeout(wake, timeoutMs)
+			listeners.add(wake)
+			this.buildListeners.set(id, listeners)
+		})
+	}
+
+	async listBuilds(input: BuildListInput) {
+		await this.reconcileBuildUploads()
+		if (input.afterRevision === this.buildRevision)
+			await this.waitForBuildChange(null)
+		return {
+			...queryBuilds(this.sql, {
+				...input,
+				limit: normalizePageSize(input.limit, runRecordDefaultPageSize),
+			}),
+			revision: this.buildRevision,
+		}
+	}
+
+	// A synchronous snapshot keeps the last progress line and the terminal
+	// status together, even when the workflow finishes during a long poll.
+	private buildSnapshot(input: {
+		owner: string
+		id: string
+		after?: number
+		includeAttempts?: boolean
+	}) {
+		const { id, owner } = input
+		const record = queryBuilds(this.sql, { id, owner, limit: 1 }).records[0]
+		if (!record) return null
+		const upload = isUploadBuild(record.run.kind)
+		const outputRevision =
+			input.includeAttempts && !upload
+				? this.sql
+						.exec<{ revision: number }>(
+							'SELECT COUNT(*) AS revision FROM build_output_masks WHERE workflow_id = ?',
+							id,
+						)
+						.one().revision
+				: 0
+		const events = this.sql
+			.exec<StoredBuildEvent>(
+				`SELECT seq, at, phase, message, output_lines,
+					CASE WHEN ? AND at > ? THEN output_json END AS output_json
+					FROM build_events WHERE ${upload ? 'upload_id' : 'workflow_id'} = ? AND seq > ? ORDER BY seq LIMIT 257`,
+				input.includeAttempts ? 1 : 0,
+				buildOutputCutoff(),
+				id,
+				input.after ?? 0,
+			)
+			.toArray()
+			.map((row) => decodeBuildEvent(row))
+		const more = events.length > 256
+		if (more) events.pop()
+		const finished = !more && !record.run.active
+		const related =
+			upload || record.run.kind === 'Publish'
+				? relatedBuild(this.sql, id)
+				: undefined
+		// The CLI dispatches publish immediately after seal. Keep an open
+		// build watching briefly so the handoff appears without a reload.
+		const awaitingPublish =
+			upload &&
+			!related &&
+			record.run.state === 'passed' &&
+			!!record.run.ended &&
+			Date.now() - Date.parse(record.run.ended) < 30_000
+		return {
+			...record,
+			outputRevision,
+			events,
+			more,
+			related,
+			awaitingPublish,
+			previous: finished
+				? previousSuccessfulBuild(this.sql, owner, record)
+				: null,
+			attempts:
+				!more &&
+				input.includeAttempts &&
+				!upload &&
+				(finished || record.run.kind === 'Publish')
+					? buildAttempts(this.sql, id)
+					: [],
+		}
+	}
+
+	// No await between reading and subscribing. A write wakes every open
+	// viewer, and a bounded timeout lets a disconnected viewer resubscribe.
+	async readBuildSnapshot(input: {
+		owner: string
+		id: string
+		after?: number
+		wait?: boolean
+		includeAttempts?: boolean
+		outputRevision?: number
+	}) {
+		const { id } = input
+		if (id.startsWith('pb_')) await this.reconcileBuildUploads()
+		const first = this.buildSnapshot(input)
+		if (
+			!first ||
+			!(first.run.active || first.awaitingPublish) ||
+			first.outputRevision !== (input.outputRevision ?? 0) ||
+			first.events.length ||
+			!input.wait
+		)
+			return first
+		await this.waitForBuildChange(id)
+		if (id.startsWith('pb_')) await this.reconcileBuildUploads()
+		return this.buildSnapshot(input)
 	}
 
 	async getWorkflowProjection(input: {
@@ -4751,8 +5329,8 @@ class RunLogBase extends DurableObject<Env> {
 				id, binding_name, source_type, package_id, kody_id, source_id,
 				workflow_name, export_name, idempotency_key, run_at, plan_date,
 				status, created_at, updated_at, completed_at, last_error,
-				enqueued_commit, source_revision
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
+				enqueued_commit, source_revision,is_package_build
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				updated_at = excluded.updated_at
 			WHERE COALESCE(workflow_projections.status, '') = ?`,
@@ -4772,8 +5350,10 @@ class RunLogBase extends DurableObject<Env> {
 			updatedAt,
 			input.enqueuedCommit ?? null,
 			input.sourceRevision ?? null,
+			input.isPackageBuild == null ? null : Number(input.isPackageBuild),
 			creatingWorkflowProjectionStatus,
 		)
+		if (input.isPackageBuild) this.notifyBuildListeners(input.id, true)
 		// Re-read: ON CONFLICT may no-op when status is not `creating` (e.g.
 		// null), and for existing creating rows only `updated_at` changes —
 		// so the persisted row is the source of truth, not `input`.
@@ -4802,6 +5382,7 @@ class RunLogBase extends DurableObject<Env> {
 			input.id,
 			creatingWorkflowProjectionStatus,
 		).rowsWritten
+		if (deleted > 0) this.notifyBuildListeners(input.id, true)
 		return { deleted: deleted > 0 }
 	}
 
@@ -5850,6 +6431,7 @@ class RunLogBase extends DurableObject<Env> {
 	 * 5. package-run-successes (`package-run-successes:`)
 	 * 6. activation-milestones (`activation-milestones:`)
 	 * 7. skill-reads (`skill-reads:`)
+	 * 8. build-events (`build-events:`)
 	 *
 	 * Each phase fills the remainder of the page into the next so exports stay
 	 * one-cursor. Old run-id and ledger cursors remain valid.
@@ -5866,6 +6448,7 @@ class RunLogBase extends DurableObject<Env> {
 			packageRunSuccesses: [],
 			activationMilestones: [],
 			skillReads: [],
+			buildEvents: [],
 			nextStartAfter: null,
 			truncated: false,
 		}
@@ -5878,6 +6461,7 @@ class RunLogBase extends DurableObject<Env> {
 			| 'package-run-successes'
 			| 'activation-milestones'
 			| 'skill-reads'
+			| 'build-events'
 
 		const phaseOrder: Array<ExportPhase> = [
 			'runs',
@@ -5887,12 +6471,18 @@ class RunLogBase extends DurableObject<Env> {
 			'package-run-successes',
 			'activation-milestones',
 			'skill-reads',
+			'build-events',
 		]
 
 		const parsePhase = (
 			cursor: string | null,
 		): { phase: ExportPhase; startAfterId: string } => {
 			if (!cursor) return { phase: 'runs', startAfterId: '' }
+			if (cursor.startsWith(exportBuildEventsCursorPrefix))
+				return {
+					phase: 'build-events',
+					startAfterId: cursor.slice(exportBuildEventsCursorPrefix.length),
+				}
 			if (cursor.startsWith(exportSkillReadsCursorPrefix))
 				return {
 					phase: 'skill-reads',
@@ -5953,6 +6543,8 @@ class RunLogBase extends DurableObject<Env> {
 					return exportPackageRunSuccessesCursorPrefix
 				case 'skill-reads':
 					return exportSkillReadsCursorPrefix
+				case 'build-events':
+					return exportBuildEventsCursorPrefix
 				case 'activation-milestones':
 					return exportActivationMilestonesCursorPrefix
 				default: {
@@ -6025,6 +6617,10 @@ class RunLogBase extends DurableObject<Env> {
 					result.skillReads.push(...page.skillReads)
 					break
 				}
+				case 'build-events': {
+					result.buildEvents.push(...page.buildEvents)
+					break
+				}
 				case 'activation-milestones': {
 					result.activationMilestones.push(...page.activationMilestones)
 					break
@@ -6086,6 +6682,7 @@ class RunLogBase extends DurableObject<Env> {
 			| 'package-run-successes'
 			| 'activation-milestones'
 			| 'skill-reads'
+			| 'build-events'
 		startAfterId: string
 		limit: number
 	}): {
@@ -6097,6 +6694,7 @@ class RunLogBase extends DurableObject<Env> {
 		packageRunSuccesses: Array<PackageRunSuccessRecord>
 		activationMilestones: Array<ActivationMilestoneRecord>
 		skillReads: Array<SkillReadEvent>
+		buildEvents: Array<BuildEventRecord>
 		taken: number
 		truncated: boolean
 		nextId: string
@@ -6110,6 +6708,7 @@ class RunLogBase extends DurableObject<Env> {
 			packageRunSuccesses: [] as Array<PackageRunSuccessRecord>,
 			activationMilestones: [] as Array<ActivationMilestoneRecord>,
 			skillReads: [] as Array<SkillReadEvent>,
+			buildEvents: [] as Array<BuildEventRecord>,
 			taken: 0,
 			truncated: false,
 			nextId: input.startAfterId,
@@ -6188,6 +6787,51 @@ class RunLogBase extends DurableObject<Env> {
 					taken: pageRows.length,
 					truncated,
 					nextId: last ? String(last['id']) : input.startAfterId,
+				}
+			}
+			case 'build-events': {
+				// Page independently so a large build can't bypass the export
+				// row limit by attaching its entire log to one projection.
+				const events = this.sql
+					.exec<
+						StoredBuildEvent & {
+							workflowId: string | null
+							uploadId: string | null
+							metadata: string | null
+						}
+					>(
+						`SELECT workflow_id AS workflowId, upload_id AS uploadId, seq, at, phase, message, output_lines,
+						CASE WHEN at > ? THEN output_json END AS output_json,
+						CASE WHEN u.id IS NOT NULL THEN json_object(
+							'origin', u.origin, 'repo', u.kody_id, 'packageId', u.package_id, 'sourceId', u.source_id,
+							'commit', u.enqueued_commit, 'progress', json(u.progress_json), 'publishId', u.publish_id,
+							'expiresAt', u.expires_at, 'status', u.status) END AS metadata
+					FROM build_events e LEFT JOIN build_uploads u ON u.id = e.upload_id
+						AND e.phase IN ('local_build','context_build')
+					WHERE seq > ? ORDER BY seq LIMIT ?`,
+						buildOutputCutoff(),
+						input.startAfterId || '0',
+						limit + 1,
+					)
+					.toArray()
+					.map(({ metadata, ...row }) => ({
+						...decodeBuildEvent(row),
+						...(metadata
+							? {
+									upload: JSON.parse(metadata) as NonNullable<
+										BuildEventRecord['upload']
+									>,
+								}
+							: {}),
+					}))
+				const truncated = events.length > limit
+				if (truncated) events.pop()
+				return {
+					...empty,
+					buildEvents: events,
+					taken: events.length,
+					truncated,
+					nextId: String(events.at(-1)?.seq ?? input.startAfterId),
 				}
 			}
 			case 'workflow-projections': {
@@ -6494,6 +7138,12 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 		id: string
 		progress: WorkflowProjectionProgress
 	}) => Promise<{ ok: true }>
+	updateBuildUpload: RunLogBase['updateBuildUpload']
+	waitForProviderUpload: RunLogBase['waitForProviderUpload']
+	appendBuildOutput: RunLogBase['appendBuildOutput']
+	redactBuildOutput: RunLogBase['redactBuildOutput']
+	readBuildSnapshot: RunLogBase['readBuildSnapshot']
+	listBuilds: RunLogBase['listBuilds']
 	getWorkflowProjection: (input: {
 		id: string
 	}) => Promise<WorkflowProjectionRecord | null>

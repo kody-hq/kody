@@ -354,6 +354,64 @@ otherwise.
 - Export section `run_records`; deletion `clearAll` (every table, then schema).
 - Run records are excluded from `storage_bytes`: history, not content.
 
+### Package build history
+
+[`Builds`](../../../packages/worker/src/app/builds.ts) reads the owner's
+workflow projections. The engine marks built-in checks and publishes at
+dispatch. A user-defined workflow with the same name gets no build marker. Each
+progress update records a sequenced phase, time and message in `build_events`.
+Explicit local and context builds start before publish. Their `build_uploads`
+rows follow the same 90-day retention as completed workflows. A successful
+upload links to the publish for that package, source and commit. If the seal
+notification went missing, RunLog checks the upload in D1 before linking the
+publish or recording an expiry. If D1 is unavailable, the alarm retries.
+Deleting either kind of build removes its events.
+
+A scoped HTTP response streams newline-delimited JSON. The browser holds one
+subscription per visible page, resumes after its last sequence and renews access
+on reconnect. A change wakes the waiting read. History uses an opaque revision
+so quiet builds don't need a separate connection per row. An idle read returns
+after eight seconds. The server ends the stream after 64 frames or when a read
+crosses the 20-second authorization window. The client drops the connection when
+the browser goes offline. A 35-second timeout covers a connection that stops
+responding without closing. When a page read changes log access, the browser
+closes the old stream and rejects any remaining frames from it. A permission or
+redaction reset also cancels pending detail reads before replacing the log.
+
+The sandbox forwards console batches through a host callback. Artifact workers
+and compiler batches report their results as they finish. The CLI can write
+output with the build's upload ticket. For a provider, `build_provider_routes`
+temporarily maps that ticket's ID to its dispatching workflow. A context sends
+signed `run.log` frames to its committed lease. Neither client chooses the
+workflow that receives the lines. A log delivery failure cannot fail a publish.
+
+RunLog commits each context's line offset in `build_context_cursors` in the same
+transaction as the output. Replaying an overlapping batch after a lost reply
+only adds the missing lines up to the journal limit. The session saves a
+committed run's result before acknowledging it, even while logs are in flight.
+Each check attempt assigns its results unique IDs. RunLog saves those IDs in
+`build_check_deliveries` alongside the output so a retry can send a result again
+without duplicating it. Deleting the workflow removes the IDs.
+
+Each executor keeps a bounded copy of its own live output. If it registers a
+secret that it already printed, it sends RunLog the affected line IDs before
+saving the secret. RunLog replaces the matching lines and checks incoming
+batches against `build_output_masks` in case a write is still in flight. The
+mask count is the log revision. A changed revision tells open and reconnecting
+readers to replace their copy without renumbering links. The IDs stay private
+and expire with the workflow.
+
+The
+[build permission tests](../../../packages/worker/src/app/builds.workers.test.ts)
+cover workspace membership, package reads, publish and cancellation permissions
+and access to private output. Only `job:read` viewers receive live output and
+completed attempts. The journal caps each build at 1 MiB with a minimum charge
+of 256 bytes per line. The retention alarm clears output after one day but
+preserves the line count and sequence for links. Public phase summaries never
+contain console text. An upload can still report progress after its private
+output fills the journal. The completed view also reads the one-day check result
+and any logs retained on the attempt, skipping duplicates.
+
 ## RunLog authority
 
 `RunLog` is the sole runtime authority for workflow lifecycle, idempotency, list
@@ -399,7 +457,8 @@ newest 5,000 rows; not exported.
 
 Export pages dedicated state after runs and ledger (`exportRuns` phases: run-id
 cursor, `invocation-ledger:`, `workflow-projections:`, `job-run-observability:`,
-`package-run-successes:`, `activation-milestones:`); older cursors stay valid.
+`package-run-successes:`, `activation-milestones:`, `skill-reads:` and
+`build-events:`). Older cursors stay valid.
 
 ### Admin insights RunLog reads
 

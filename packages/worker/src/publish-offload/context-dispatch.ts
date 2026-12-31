@@ -73,6 +73,7 @@ export function mapContextDispatchFailure(
  */
 export async function dispatchContextPublishBuild(input: {
 	env: Env
+	buildWorkflowId?: string
 	callerContext: McpCallerContext
 	request: RequestContext
 	buildId: string
@@ -155,6 +156,9 @@ export async function dispatchContextPublishBuild(input: {
 	const builderDigest = deployedPublishBuilderDigest()
 	const routed = await routePublishBuild({
 		env: input.env,
+		...(input.buildWorkflowId
+			? { buildWorkflowId: input.buildWorkflowId }
+			: {}),
 		request: input.request,
 		apiUrl: input.callerContext.baseUrl,
 		context: input.context,
@@ -162,6 +166,7 @@ export async function dispatchContextPublishBuild(input: {
 			const { request, plan } = await (prepared ??= prepare())
 			return {
 				kind: 'publish-build',
+				...(input.buildWorkflowId ? { streamOutput: true as const } : {}),
 				buildId: input.buildId,
 				packageId: input.packageId,
 				packageName: input.packageName,

@@ -13,6 +13,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
  */
 
 export type McpProgressUpdate = {
+	phase?: string
 	progress: number
 	total?: number
 	message?: string
@@ -117,6 +118,13 @@ export const executeProgressPhaseMessages = {
 
 export type ExecuteProgressPhase = keyof typeof executeProgressPhaseMessages
 
+const publishPreparation: Record<ExecuteProgressPhase, string> = {
+	bundle: 'Bundling the publish workflow.',
+	hydrate: 'Loading publish modules.',
+	'provider-assembly': 'Preparing publish tools.',
+	sandbox: 'Starting the publish worker.',
+}
+
 /** Client progress order must match emission order (never move backward). */
 const executeProgressPhaseOrder = [
 	'bundle',
@@ -128,13 +136,16 @@ const executeProgressPhaseOrder = [
 export async function reportExecutePhaseProgress(
 	reportProgress: McpReportProgress | null | undefined,
 	phase: ExecuteProgressPhase,
+	buildWorkflowId?: string,
 ) {
 	if (!reportProgress) return
 	const index = executeProgressPhaseOrder.indexOf(phase)
 	await reportProgress({
 		progress: index < 0 ? 0 : index + 1,
 		total: executeProgressPhaseOrder.length,
-		message: executeProgressPhaseMessages[phase],
+		...(buildWorkflowId
+			? { phase: 'publish_prepare', message: publishPreparation[phase] }
+			: { message: executeProgressPhaseMessages[phase] }),
 	})
 }
 

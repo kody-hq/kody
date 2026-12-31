@@ -51,6 +51,7 @@ import {
 } from '#worker/repo/artifact-file.ts'
 import type { PackageFilesLoaderData } from '#universal/loader-data.ts'
 import { routes } from '#universal/routes.ts'
+import { isGitCommitSha } from '#worker/package-registry/package-publish-lock.ts'
 import { loadPackagePage } from '#app/package-page.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
@@ -515,7 +516,16 @@ async function loadCommunityListingPublicTree(input: {
 	const isPin =
 		ref === pin || (/^[0-9a-f]{7,40}$/i.test(ref) && pin.startsWith(ref))
 	let defaultBranch = fallbackDefaultBranchName
-	if (!isPin && source?.repo_id) {
+	// Like an owner-readable branch, the exact commit of a failed build can
+	// exist only in Git. Guests still resolve the published pin exclusively.
+	if (
+		!isPin &&
+		input.allowNamedRefFallback &&
+		source?.repo_id &&
+		isGitCommitSha(ref)
+	) {
+		namedCommit = ref
+	} else if (!isPin && source?.repo_id) {
 		try {
 			const head = await resolveCachedArtifactSourceHead(
 				input.env,
@@ -599,7 +609,7 @@ async function loadAccountPackageFilesData(input: {
 		sourceRepoId: source?.repo_id ?? null,
 		commit: resolved.commit,
 		pinnedCommit: source?.published_commit ?? '',
-		allowGitFallback: resolved.namedRef,
+		allowGitFallback: resolved.namedRef || isGitCommitSha(treeRef),
 	})
 	let files = loaded.files
 	if (
@@ -1429,7 +1439,7 @@ async function loadAccountPackageFileRaw(input: {
 		sourceRepoId: source?.repo_id ?? null,
 		commit: resolved.commit,
 		pinnedCommit: source?.published_commit ?? '',
-		allowGitFallback: resolved.namedRef,
+		allowGitFallback: resolved.namedRef || isGitCommitSha(treeRef),
 	})
 	let files = loaded.files
 	if (

@@ -36,6 +36,7 @@ export const appHotkeys = defineAppHotkeys({
 		hotkey: ['G', 'R'],
 		meta: { name: 'Go to repositories' },
 	},
+	'nav.builds': { hotkey: ['G', 'B'], meta: { name: 'Go to builds' } },
 	'nav.jobs': { hotkey: ['G', 'J'], meta: { name: 'Go to jobs' } },
 	'nav.credentials': {
 		hotkey: ['G', 'C'],
@@ -420,6 +421,7 @@ function menuResultHotkeys() {
 export const navigationHotkeys = [
 	['nav.overview', 'Home'],
 	['nav.repositories', 'Repositories'],
+	['nav.builds', 'Builds'],
 	['nav.jobs', 'Jobs'],
 	['nav.credentials', 'Credentials'],
 	['nav.memories', 'Memory'],

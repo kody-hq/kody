@@ -182,6 +182,11 @@ export type IsolatedArtifactRebuildOutcome = {
 	retrySmallerBatch?: true
 }
 
+export type ArtifactChunkObserver = (
+	targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>,
+	outcome: IsolatedArtifactRebuildOutcome | null,
+) => Promise<void>
+
 type IsolatedArtifactRebuildStub = {
 	runIsolatedArtifactRebuild(
 		input: IsolatedArtifactRebuildRequest,
@@ -514,6 +519,9 @@ export async function runIsolatedArtifactRebuildWaves(input: {
 		targets: Array<PublishedPackageArtifactBuildTarget>,
 	): Promise<IsolatedArtifactRebuildOutcome>
 	beforeNextWave(): Promise<void>
+	/** Observers see each result immediately. The coordinator still records
+	 * the wave in input order regardless of completion order. */
+	onChunkSettled?: ArtifactChunkObserver
 	/** Records one settled chunk; returns true when it failed. */
 	recordChunk(
 		targets: Array<PublishedPackageArtifactBuildTarget>,
@@ -529,7 +537,21 @@ export async function runIsolatedArtifactRebuildWaves(input: {
 		if (failed) break
 		if (waveIndex > 0) await input.beforeNextWave()
 		const settled = await Promise.allSettled(
-			wave.map((targets) => input.runChunk(targets)),
+			wave.map(async (targets) => {
+				let outcome: IsolatedArtifactRebuildOutcome | null = null
+				try {
+					outcome = await input.runChunk(targets)
+					return outcome
+				} finally {
+					if (input.onChunkSettled) {
+						try {
+							await input.onChunkSettled(targets, outcome)
+						} catch (error) {
+							reportHandledError('artifact-chunk-observer', error)
+						}
+					}
+				}
+			}),
 		)
 		for (const [index, result] of settled.entries()) {
 			const targets = wave[index]

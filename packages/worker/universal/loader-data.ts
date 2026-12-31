@@ -3298,6 +3298,7 @@ export type AccountWorkflowRunStatus =
 	| 'cancelled'
 
 export type AccountWorkflowListItem = {
+	isPackageBuild?: boolean
 	id: string
 	sourceType: AccountWorkflowSourceType
 	packageId: string | null

@@ -1,3 +1,4 @@
+import type { BuildCheckContext } from '#worker/run-records/build-progress.ts'
 import type { PublisherAssets } from '#worker/publish-offload/asset-upload.ts'
 import type {
 	PackageCheckPrepareRequest,
@@ -277,6 +278,7 @@ export type RepoSessionRpc = {
 		publishedCommit: string
 	}) => Promise<RepoSessionLastPublish & { notice?: string }>
 	publishFromExternalRef: (payload: {
+		build?: BuildCheckContext
 		sessionId: string
 		sourceId: string
 		userId: string
@@ -329,6 +331,7 @@ export type RepoSessionRpc = {
 		branch: string
 	}) => Promise<void>
 	checkExternalRef: (payload: {
+		build?: BuildCheckContext
 		sourceId: string
 		userId: string
 		commit: string

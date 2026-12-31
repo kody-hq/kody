@@ -72,6 +72,7 @@ export function mapRoutePublishBuildFailure(
  */
 export async function routePublishBuild(input: {
 	env: Env
+	buildWorkflowId?: string
 	request: RequestContext
 	apiUrl: string
 	context: string | null
@@ -144,7 +145,13 @@ export async function routePublishBuild(input: {
 					signal: input.signal
 						? AbortSignal.any([input.signal, signal])
 						: signal,
-					publishBuild: { loadSource: input.loadSource, limits: input.limits },
+					publishBuild: {
+						loadSource: input.loadSource,
+						limits: input.limits,
+						...(input.buildWorkflowId
+							? { workflowId: input.buildWorkflowId }
+							: {}),
+					},
 				}),
 		)
 	})

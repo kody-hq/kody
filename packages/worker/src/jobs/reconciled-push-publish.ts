@@ -145,6 +145,11 @@ export async function dispatchReconciledPushPublish(input: {
 const failedCheckMessageMaxLength = 2_400
 
 export async function publishReconciledPush(input: {
+	buildWorkflowId?: string
+	reportProgress?: (progress: {
+		phase: string
+		message: string
+	}) => Promise<void>
 	env: Env
 	userId: OwnerId
 	params: ReconciledPushPublishParams
@@ -152,6 +157,10 @@ export async function publishReconciledPush(input: {
 }) {
 	const { env, params } = input
 	const sessionId = `external-reconcile-${params.source_id}`
+	await input.reportProgress?.({
+		phase: 'clone',
+		message: 'Cloning the pushed commit.',
+	})
 	const published = await withDeadline(
 		{
 			label: 'repo_session.publish_from_external_ref',
@@ -159,6 +168,9 @@ export async function publishReconciledPush(input: {
 		},
 		() =>
 			repoSessionRpc(env, sessionId).publishFromExternalRef({
+				...(input.buildWorkflowId
+					? { build: { id: input.buildWorkflowId } }
+					: {}),
 				sessionId,
 				sourceId: params.source_id,
 				userId: input.userId,
@@ -188,9 +200,19 @@ export async function publishReconciledPush(input: {
 		}
 		throw error
 	})
+	if (
+		published.status === 'published' ||
+		published.status === 'already_published'
+	) {
+		await input.reportProgress?.({
+			phase: 'artifact_build',
+			message: 'Checking and rebuilding published artifacts.',
+		})
+	}
 	const result =
 		published.status === 'published' || published.status === 'already_published'
 			? await rebuildReconciledPushArtifacts({
+					buildWorkflowId: input.buildWorkflowId,
 					env,
 					userId: input.userId,
 					params,
@@ -281,6 +303,7 @@ async function rebuildReconciledPushArtifacts<
 	params: ReconciledPushPublishParams
 	sessionId: string
 	published: Result
+	buildWorkflowId?: string
 }): Promise<
 	Result | { status: 'checks_failed'; failed_checks: Array<RepoCheckResult> }
 > {
@@ -288,6 +311,9 @@ async function rebuildReconciledPushArtifacts<
 	const publishedCommit = input.published.published_commit ?? params.commit
 	try {
 		await rebuildPublishedPackageArtifactsViaRepoSession({
+			...(input.buildWorkflowId
+				? { buildWorkflowId: input.buildWorkflowId }
+				: {}),
 			env,
 			rpcSessionId: input.sessionId,
 			sourceId: params.source_id,

@@ -48,12 +48,13 @@ const exactOrgSections: ReadonlyMap<string, ReadonlySet<string>> = new Map([
 	['follows', new Set<string>()],
 	['home', new Set<string>()],
 	['library', new Set<string>()],
-	['repositories', new Set(['new'])],
+	['repositories', new Set(['new', 'builds'])],
 	['webhooks', new Set<string>()],
 	['skills', new Set<string>()],
 ])
 
 function isNestedPathOutsideExactSection(section: string, rest: string) {
+	if (section === 'repositories' && /^builds\/[^/]+$/.test(rest)) return false
 	const allowed = exactOrgSections.get(section)
 	return Boolean(allowed && rest && !allowed.has(rest))
 }

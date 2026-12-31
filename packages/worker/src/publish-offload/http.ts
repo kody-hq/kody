@@ -1,3 +1,10 @@
+import { z } from 'zod'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	reportBuilderOutput,
+	reportBuildUpload,
+} from '#worker/run-records/build-progress.ts'
+import { buildOutputBatchSize } from '#worker/run-records/build-output.ts'
 import { assetUpload } from './asset-upload.ts'
 import { ApiError, invalidRequest } from '#worker/open-api/errors.ts'
 import { decodeJsonRequestBody } from '#worker/decode-request-body.ts'
@@ -32,11 +39,12 @@ import { publishBuilderVersion, type PublishBuildDocument } from './types.ts'
 /**
  * Ticket-authenticated publish build upload routes. The ticket from
  * `packagePublishBuildCreate` is the only credential: it can add chunks to,
- * read the status of, and seal one build. Publishing the build still goes
+ * record its output, read the status of, and seal one build. Publishing the build still goes
  * through `packagePublishExternalPush` with the publisher's own login.
  *
  *   GET  /v1/publish-builds/{id}                 status + uploaded chunks
  *   PUT  /v1/publish-builds/{id}/blobs/{sha256}  one <= 4 MiB chunk
+ *   POST /v1/publish-builds/{id}/log             local builder output
  *   POST /v1/publish-builds/{id}/seal            the build document
  */
 const basePath = '/v1/publish-builds/'
@@ -44,10 +52,24 @@ const sha256Pattern = /^[0-9a-f]{64}$/
 const buildIdPattern = /^pb_[0-9a-f]{24}$/
 const chunkPutMaxAttempts = 3
 
+const buildLogInput = z.strictObject({
+	offset: z.number().int().min(0).max(4096),
+	lines: z.array(z.string().max(16_384)).max(buildOutputBatchSize),
+	upload: z
+		.strictObject({
+			done: z.number().int().nonnegative(),
+			total: z.number().int().nonnegative(),
+			unit: z.literal('asset').optional(),
+		})
+		.optional(),
+	failed: z.literal(true).optional(),
+})
+
 type ParsedRoute =
 	| { kind: 'asset'; buildId: string; action: string }
 	| { kind: 'status'; buildId: string }
 	| { kind: 'blob'; buildId: string; sha256: string }
+	| { kind: 'log'; buildId: string }
 	| { kind: 'seal'; buildId: string }
 
 function parseRoute(method: string, pathname: string): ParsedRoute | null {
@@ -63,6 +85,8 @@ function parseRoute(method: string, pathname: string): ParsedRoute | null {
 			(method === 'PUT' && sha256Pattern.test(action)))
 	)
 		return { kind: 'asset', buildId, action }
+	if (parts.length === 2 && parts[1] === 'log' && method === 'POST')
+		return { kind: 'log', buildId }
 	if (parts.length === 1 && method === 'GET') return { kind: 'status', buildId }
 	if (parts.length === 2 && parts[1] === 'seal' && method === 'POST') {
 		return { kind: 'seal', buildId }
@@ -97,6 +121,7 @@ function bearer(request: Request) {
 /** Every way an upload route refuses a request; mapped once at the edge. */
 type PublishBuildRouteFailure =
 	| { kind: 'route_not_found' }
+	| { kind: 'output_unavailable' }
 	| { kind: 'invalid_ticket' }
 	| { kind: 'not_uploading'; status: string }
 	| { kind: 'chunk_too_large' }
@@ -116,6 +141,13 @@ function mapPublishBuildRouteFailure(
 	failure: PublishBuildRouteFailure,
 ): ApiError | Response {
 	switch (failure.kind) {
+		case 'output_unavailable':
+			return new ApiError({
+				status: 503,
+				code: 'internal_error',
+				message:
+					'Build logs are unavailable. Retry this batch with the same offset.',
+			})
 		case 'route_not_found':
 			return new ApiError({
 				status: 404,
@@ -294,15 +326,64 @@ async function runPublishBuildRoute(input: {
 		})
 	}
 	if (route.kind === 'seal') {
-		return await sealRoute({
+		const result = await sealRoute({
 			request: input.request,
 			env: input.env,
 			row,
 			clock,
 		})
+		// Context builders flush their last signed frame after the seal.
+		// Their host closes the record on completion of the dispatch.
+		// A failed notification cannot undo a successful seal. RunLog checks
+		// D1 for missed seals when the publish arrives or the ticket expires.
+		if (
+			(row.origin === 'cli' || row.origin === 'provider') &&
+			result instanceof Response &&
+			result.ok
+		)
+			await reportBuildUpload(input.env, ownerIdFromStored(row.owner_user_id), {
+				type: row.origin === 'provider' ? 'provider_done' : 'sealed',
+				id: row.id,
+			})
+		return result
 	}
 	if (row.status !== 'uploading') {
 		return { kind: 'not_uploading', status: row.status }
+	}
+	if (route.kind === 'log') {
+		// No owner, log level, workflow ID or public message is client supplied.
+		if (row.origin !== 'cli' && row.origin !== 'provider')
+			return { kind: 'invalid_ticket' }
+		const decoded = await decodeJsonRequestBody(input.request, {
+			schema: buildLogInput,
+			maxBytes: 256 * 1024,
+		})
+		if (decoded.kind !== 'ok')
+			return {
+				kind: 'invalid_document',
+				message: 'Expected a bounded batch of builder output.',
+			}
+		const { lines, offset, failed, upload } = decoded.value
+		const owner = ownerIdFromStored(row.owner_user_id)
+		const delivered = await reportBuilderOutput(
+			input.env,
+			owner,
+			row.id,
+			lines,
+			{
+				offset,
+				upload,
+			},
+		)
+		if (!delivered) return { kind: 'output_unavailable' }
+		if (failed && row.origin === 'cli') {
+			const recorded = await reportBuildUpload(input.env, owner, {
+				type: 'failed',
+				id: row.id,
+			})
+			if (!recorded) return { kind: 'output_unavailable' }
+		}
+		return json({ ok: true })
 	}
 	const key = publishBuildBlobKey(row.id, route.sha256)
 	// Content-addressed: a retried chunk is already there.

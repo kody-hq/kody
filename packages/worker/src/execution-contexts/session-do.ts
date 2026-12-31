@@ -13,9 +13,10 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 import { endRunAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
-import type {
-	OwnerId,
-	PersonId,
+import {
+	ownerIdFromStored,
+	type OwnerId,
+	type PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import {
@@ -41,6 +42,9 @@ import {
 	ecpContextKeyId,
 	ecpDefaultAcceptWindowMs,
 	ecpFramesPerSecond,
+	ecpBuildLogLineLimit,
+	ecpBuildLogMaxChars,
+	ecpBuildLogMaxLines,
 	ecpHopRecordingChunkSize,
 	ecpHttpClockSkewMs,
 	ecpHttpNonceWindowMs,
@@ -159,6 +163,10 @@ export type ExecutionContextSnapshot = {
 
 export type ExecutionContextLease = {
 	runId: string
+	/** Server-selected destination and replay offset for a publish builder. */
+	buildWorkflowId?: string
+	buildLogOffset?: number
+	buildLogChars?: number
 	ecid: string
 	requester: { userId: string; handle: string | null }
 	orgId: string
@@ -1074,6 +1082,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				await this.#onRunReady(ws, runId, frame.seq)
 				return
 			case 'run.log':
+				await this.#onBuildLog(runId, body)
 				return
 			case 'run.result':
 				await this.#onRunResult(ws, frame)
@@ -2453,11 +2462,107 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	>()
 	#bufferedHopRecordingBytes = 0
 
+	// WebSocket handlers can overlap while a run log RPC is in flight.
+	// Serialize only the writes for this build, leaving other runs free.
+	#buildWrites = new Map<
+		string,
+		{
+			next: number
+			chars: number
+			write: Promise<boolean>
+		}
+	>()
+
+	async #onBuildLog(runId: string, body: Record<string, unknown>) {
+		const { offset, lines } = body
+		if (
+			typeof offset !== 'number' ||
+			!Number.isSafeInteger(offset) ||
+			offset < 0 ||
+			!Array.isArray(lines) ||
+			!lines.length ||
+			offset + lines.length > ecpBuildLogMaxLines ||
+			!lines.every(
+				(line) =>
+					typeof line === 'string' && line.length <= ecpBuildLogLineLimit,
+			)
+		)
+			return
+		const run = this.#run(runId)
+		if (
+			!run ||
+			run.state !== 'committed' ||
+			run.deadline < Date.now() ||
+			!this.#runMayHaveStarted(runId)
+		)
+			return
+		const lease = JSON.parse(run.lease_json) as ExecutionContextLease
+		const pending = this.#buildWrites.get(runId)
+		// Reserve positions only in memory while writes are queued. A failed
+		// queue or a session restart must replay from the last confirmed write.
+		const cursor = pending?.next ?? lease.buildLogOffset ?? 0
+		// Only the committed lease identifies the owner and workflow. An
+		// ordinary run or a different run ID cannot supply a destination.
+		if (
+			!lease.buildWorkflowId ||
+			lease.sharedRun ||
+			offset > cursor ||
+			offset + lines.length <= cursor
+		)
+			return
+		const fresh: Array<string> = lines.slice(cursor - offset)
+		const chars = fresh.reduce(
+			(sum, line) => sum + line.length,
+			pending?.chars ?? lease.buildLogChars ?? 0,
+		)
+		if (chars > ecpBuildLogMaxChars) return
+		const next = offset + lines.length
+		const buildId = lease.buildWorkflowId
+		const write = (pending?.write ?? Promise.resolve(true))
+			.then(async (available) => {
+				if (!available) return false
+				const { reportBuilderOutput } =
+					await import('#worker/run-records/build-progress.ts')
+				const deliver = () =>
+					reportBuilderOutput(
+						this.env,
+						ownerIdFromStored(lease.orgId),
+						buildId,
+						fresh,
+						{ offset: cursor, contextRunId: runId, upload: body.upload },
+					)
+				// A lost response can hide a committed append. RunLog deduplicates
+				// by lease and offset, including partial multi-batch replays.
+				if (!(await deliver()) && !(await deliver())) return false
+				this.ctx.storage.sql.exec(
+					`UPDATE runs SET lease_json = json_set(lease_json, '$.buildLogOffset', ?, '$.buildLogChars', ?)
+					 WHERE run_id = ? AND state = 'committed'`,
+					next,
+					chars,
+					runId,
+				)
+				return true
+			})
+			.catch((error: unknown) => {
+				reportHandledError('context-build-output', error)
+				return false
+			})
+		this.#buildWrites.set(runId, { next, chars, write })
+		try {
+			await write
+		} finally {
+			if (this.#buildWrites.get(runId)?.write === write)
+				this.#buildWrites.delete(runId)
+		}
+	}
+
 	async #onRunResult(ws: WebSocket, frame: EcpFramePayload) {
 		const runId = typeof frame.body.runId === 'string' ? frame.body.runId : ''
 		const receivedAt = Date.now()
-		await this.#send(ws, 'run.result.ack', { runId }, frame.seq)
+		// Persist the outcome before the alarm can win or the daemon can
+		// discard its copy. A slow log store must never cancel a completed run.
 		await this.#applyRunResult(frame.body, receivedAt)
+		await this.#send(ws, 'run.result.ack', { runId }, frame.seq)
 	}
 
 	#discardHopRecording(runId: string) {
@@ -3162,6 +3267,20 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		| { state: 'lost'; mayHaveStarted: boolean }
 		| { state: 'unknown' }
 	> {
+		const until = Date.now() + input.waitMs
+		// The caller seals the upload on return. Let already accepted batches
+		// finish within its wait budget, only after saving the terminal state.
+		const flushBuildOutput = async () => {
+			const pending = this.#buildWrites.get(input.runId)
+			const timeoutMs = Math.min(2000, until - Date.now())
+			if (!pending || timeoutMs <= 0) return
+			await withDeadline(
+				{ label: 'context.build_output', timeoutMs },
+				() => pending.write,
+			).catch((error: unknown) =>
+				reportHandledError('context-build-output', error),
+			)
+		}
 		const read = () => {
 			const run = this.#run(input.runId)
 			if (!run) return { state: 'unknown' as const }
@@ -3194,7 +3313,10 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			}
 		}
 		const first = read()
-		if (first) return first
+		if (first) {
+			await flushBuildOutput()
+			return first
+		}
 		const done = await new Promise<boolean>((resolve) => {
 			const waiters = this.#resultWaiters.get(input.runId) ?? []
 			const waiter = { resolve }
@@ -3213,7 +3335,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				Math.max(0, input.waitMs),
 			)
 		})
-		void done
+		if (done) await flushBuildOutput()
 		return read() ?? { state: 'pending' }
 	}
 
