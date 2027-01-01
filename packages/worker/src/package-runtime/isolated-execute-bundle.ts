@@ -35,6 +35,7 @@ import {
 } from '#worker/errors/caller-error.ts'
 import { executeBundleResourceLimitMessage } from '#mcp/execute-bundle-limit-messages.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
+import { UserCodeError } from '#worker/user-code-error.ts'
 import {
 	collectLiteralImportSpecifiers,
 	getBarePackageNameFromSpecifier,
@@ -164,6 +165,9 @@ export async function buildExecuteModuleBundle(input: {
 		}
 	}
 	if (outcome.ok) return outcome.bundle
+	if (!outcome.callerError && outcome.name === 'UserCodeError') {
+		throw new UserCodeError(outcome.message)
+	}
 	const error = outcome.callerError
 		? new McpCallerError(outcome.message)
 		: new Error(outcome.message)

@@ -4,6 +4,7 @@ import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { executeBundleResourceLimitMessage } from '#mcp/execute-bundle-limit-messages.ts'
 import { durableObjectIsolateMemoryResetMessage } from '#worker/sentry-options.ts'
+import { isUserCodeError, UserCodeError } from '#worker/user-code-error.ts'
 import {
 	buildExecuteModuleBundle,
 	createExecuteBundleBuildIsolate,
@@ -478,6 +479,36 @@ test('a pool instance that runs out of memory hands the build to its own instanc
 		{ name: poolName('org-reset', 0), method: 'pooled' },
 		{ name: await perSourceName('org-reset', code), method: 'own' },
 	])
+})
+
+test('a user code failure in the isolate stays a UserCodeError across RPC', async () => {
+	const { env } = createEnv()
+	const message = 'Package "devin" does not define export "./api".'
+	vi.mocked(moduleGraph.buildKodyModuleBundle).mockRejectedValueOnce(
+		new UserCodeError(message),
+	)
+
+	const failure = await build(env, {
+		org: 'org-user-code',
+		code: freshCode('user-code'),
+	}).catch((error: unknown) => error)
+
+	expect(isUserCodeError(failure)).toBe(true)
+	expect((failure as Error).message).toBe(message)
+})
+
+test('a platform failure in the isolate is not a UserCodeError', async () => {
+	const { env } = createEnv()
+	vi.mocked(moduleGraph.buildKodyModuleBundle).mockRejectedValueOnce(
+		new Error('The bundler failed.'),
+	)
+
+	const failure = await build(env, {
+		org: 'org-platform',
+		code: freshCode('platform'),
+	}).catch((error: unknown) => error)
+
+	expect(isUserCodeError(failure)).toBe(false)
 })
 
 test('a build too large for its own instance is refused with the resource limit message', async () => {
