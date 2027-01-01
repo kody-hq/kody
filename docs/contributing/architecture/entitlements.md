@@ -161,9 +161,9 @@ to Free.
   `isPastIncludeStopResource` (execute, job runs, automation) once any meter is
   past this UTC month's include (`resolvePastIncludeStop`), before spending
   daily quota. Usage comes from hourly `usage_rollups`, so the stop can trail by
-  about an hour. The stop rechecks the entitlement uncached before throwing.
-  Outbound fetches are exempt (they run inside an admitted run). The org budget
-  gate runs after the stop.
+  about an hour. The stop rechecks the entitlement uncached before throwing. The
+  org budget gate runs after the include check. Outbound fetches skip this Pro
+  include check but still pass through the monthly safety gate.
 - **Package apps** have no daily counter. `buildPackageAppWorker` applies
   `assertWithinComputeInclude` through a circuit breaker
   (`package-app-usage-breaker.ts`): closed, it checks after the response (at
@@ -305,11 +305,13 @@ Counters consume only when the context has a `userId`, keyed by the billing org
   `wallet_guard_limit_hit`. Artifacts-token git requests count only after
   Artifacts accepts the token. An unreachable meter admits (cost ceiling, not
   access check). Raise per org with an override on the guard key.
-- **Outbound fetches** consume in
-  [`executeGatewayFetch`](../../../packages/worker/src/mcp/fetch-gateway.ts)
-  before secret expansion, against the billed org (the visiting org for an
-  internal package app). The tracked monthly row stores daily counts beside
-  credit accrual. Historical daily rows contribute only to reporting.
+- **Outbound fetches** call
+  [`checkFetchAllowance`](../../../packages/worker/src/entitlements/service.ts)
+  for the billed org (the visiting org for an internal package app). The
+  [gateway](../../../packages/worker/src/mcp/fetch-gateway.ts) checks monthly
+  caps and applicable credit availability before expanding secrets. UserMeter
+  tracks daily fetch counts on the monthly row without spending daily quota.
+  Historical daily rows contribute only to reporting.
 - **Job runs** consume at the top of `executeJobOnce` before sandbox work.
   Separate from `scheduled_jobs` stock.
 - **Automation invocations** consume in `runSavedPackageModuleOnce` for
@@ -876,6 +878,11 @@ ceiling independently of this flag.
   `MonthlySafetyCapError` with `code: 'monthly_safety_cap_reached'`, the meter,
   current usage, cap, month and `resetAt`. Open API maps it to HTTP `429` with
   that code; MCP carries the same details as entitlement metadata.
+- **Funding:**
+  [UserMeter](../../../packages/worker/src/billing/tracked-counter.ts) caches
+  nonempty funding results for up to a minute for the same month. If a cached
+  result would stop work, it reloads funding and checks again before returning
+  the stop.
 - **Overrides:** each meter has a `*_safety_cap_per_month` key in
   `limitOverrideKeys`, set with `adminOrgLimitOverridesSet`. When the
   entitlement includes override data,

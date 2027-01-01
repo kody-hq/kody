@@ -71,6 +71,16 @@ Jobs belong to a package, not an integration or MCP connection. Runs:
 `/@<slug>/-/jobs`. Details:
 [Package-owned jobs](../use/packages.md#package-owned-jobs).
 
+**Usage** warns when scheduled jobs could spend the remaining credits or reach
+the monthly cap within 24 hours. With zero credits and auto-refill off, jobs
+marked **Hourly limit** skip scheduled starts less than an hour apart. The
+[scheduler](../../packages/worker/src/jobs/cron-credits.ts) keeps the original
+schedule so it can resume at the next slot after a refill.
+
+If **Jobs** shows an inactivity warning for a package, a
+[workspace owner](../../packages/worker/src/jobs/idle-job-controls.ts) can
+choose **Keep running** before the pause or **Resume jobs** afterward.
+
 ## Workflows: deferred and durable one-shot work
 
 Use a workflow instead of `execute` for work that runs **later** (`runAt`),

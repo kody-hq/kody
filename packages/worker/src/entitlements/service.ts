@@ -2118,8 +2118,8 @@ async function resolveDailyEntitlementWindow(input: {
 }): Promise<DailyEntitlementWindow> {
 	const resource = input.resource
 	const now = input.now ?? new Date()
-	// Cached plan resolution: this runs on every new execute worker; the UserMeter call after it is the only
-	// counter state that must be fresh. Overrides are read live in parallel.
+	// Read applicable overrides alongside the cached plan. Check monthly
+	// limits before spending a daily unit in UserMeter.
 	const cachedEntitlement = await withLiveLimitOverrides({
 		db: input.db,
 		orgId: input.userId,
@@ -2130,7 +2130,6 @@ async function resolveDailyEntitlementWindow(input: {
 		resource,
 		now,
 	})
-	// Before the counter so a stopped attempt does not spend daily quota.
 	await assertWithinMonthlySafetyCaps({
 		env: input.env,
 		db: input.db,

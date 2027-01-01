@@ -51,6 +51,10 @@ Work top-to-bottom. Leave gates false until the matching gate item is done.
       catch-up) writes `staging/{day}/exporter/summary.json` with acceptable
       warnings; verify the mailbox and RunLog indexes and at least one
       referenced owner dump against the recorded byte count and SHA-256.
+- [ ] Before running a production restore, complete the
+      [restore-only Worker setup](./restore.md#restore-only-worker-setup),
+      including `RESTORE_AUDIT`, `RESTORE_WORKER_ORIGIN` and
+      `RESTORE_SIGNING_KEY`.
 
 ## 5. Enable the seal schedule
 
