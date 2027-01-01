@@ -286,6 +286,12 @@ for saved secrets in D1. [Rotation](./secret-rotation.md).
   `dr-mailbox-import`, `dr-export`, `dr-paced-force-full-base`,
   `dr-paced-status` and `do-pitr`; must match the control plane; fail closed.
 
+For signed store and Mailbox restores, follow the
+[restore-only Worker setup](./disaster-recovery/restore.md#restore-only-worker-setup).
+That Worker uses a dedicated `DR_RESTORE_SECRET` internally and shares
+`RESTORE_SIGNING_KEY` with the control plane. Set `RESTORE_WORKER_ORIGIN` on the
+control plane and bind `RESTORE_AUDIT` on the restore Worker.
+
 ## Backup control plane (DR account Worker)
 
 Deploys with `DR_DEPLOY_TOKEN`

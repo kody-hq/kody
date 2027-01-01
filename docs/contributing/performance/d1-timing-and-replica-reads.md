@@ -55,6 +55,12 @@ cover POST server functions and MCP calls.
   [retry tests](../../../packages/worker/src/d1-replica-reads.node.test.ts)
   verify that the Worker logs the reason, adds `d1-primary-retry` to
   `Server-Timing`, and does not execute the attempted write on the first run.
+- **Preserve primary retries.** In a catch block that returns fallback data,
+  call
+  [`rethrowD1ReplicaRetry(error)`](../../../packages/worker/src/d1-replica-reads.ts)
+  first. It rethrows a `D1ReplicaReadWriteError` or any error when the request
+  has a pending retry. See the
+  [approval bundle handler](../../../packages/worker/start/server/approval-bundles.ts).
 - **Run self-contained writes on the primary.** Use
   [`runOnD1Primary`](../../../packages/worker/src/d1-replica-reads.ts) for
   telemetry or a decision the primary statement makes on its own, and for a read

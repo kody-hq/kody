@@ -22,15 +22,21 @@ Use read-only DR media credentials (`DR_BACKUP_ACCOUNT_ID`,
 `DR_BACKUP_ACCESS_KEY_ID`, `DR_BACKUP_SECRET_ACCESS_KEY`), a dedicated random
 `DR_RESTORE_SECRET` for internal cursor signing and a separate random
 `RESTORE_SIGNING_KEY` of at least 32 bytes shared only with the DR control
-plane. On DR set that signing key and `RESTORE_WORKER_ORIGIN` to the new
-Worker's HTTPS workers.dev origin without a trailing slash.
+plane. On DR, set the same signing key. Set `RESTORE_WORKER_ORIGIN` to the
+[origin expected by the restore client](../../../packages/backup-control-plane/restore-client.ts),
+`https://kody-production-restore.<subdomain>.workers.dev`, without a trailing
+slash.
 
-The Worker accepts signed POSTs only. The signature binds the URL, body, method,
-timestamp and nonce. It rejects requests outside one minute and records each
-accepted nonce once in the audit bucket before dispatch. Review attempt and
-result logs by request ID. The data path requires the StorageRunner and Mailbox
-classes on runtime and platform to be operational. It can run while kody.codes
-is down. Hold ingress through verification.
+The [restore Worker](../../../packages/worker/src/dr/restore-worker.ts) accepts
+signed POSTs to `/stores` and `/mailbox` with no query string and a body up to
+256 KiB. The
+[signature check](../../../packages/shared/src/dr-restore-signature.ts) binds
+the URL, body, method, timestamp and nonce and rejects timestamps more than one
+minute from the Worker clock. Before dispatch, the Worker conditionally creates
+the nonce record in `RESTORE_AUDIT`. A duplicate returns HTTP 409. Review
+attempt and result logs by request ID. The data path requires the StorageRunner
+and Mailbox classes on runtime and platform to be operational. It can run while
+kody.codes is down. Hold ingress through verification.
 
 ### Dashboard routes
 
