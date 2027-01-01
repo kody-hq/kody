@@ -17,11 +17,14 @@ checkout, plan moves and paid seat increases. Webhooks, the billing portal,
 cancellation and seat decreases stay open for existing subscriptions. The free
 organization limit and the comped seat cap no longer bind.
 
-The planned prepaid exception covers wallet top-ups and customer-enabled
-auto-refill. Both stay closed until the purchase controls ship. Refill starts
-off. Customers can adjust its $25 threshold, $500 target and $2,500 UTC monthly
-refill maximum. Existing balances and pending grants are honored when new signup
-bonuses end.
+Usage-billed organizations can buy prepaid credits and enable auto-refill.
+[Checkout](../../../packages/worker/src/billing/credit-top-ups.ts) and
+[auto-refill](../../../packages/worker/src/billing/usage-payments.ts) share one
+pending payment slot per organization. Both pass the reservation ID to the
+[Stripe client](../../../packages/worker/src/billing/stripe-client.ts).
+Auto-refill starts off. Customers can adjust its $25 threshold, $500 target and
+$2,500 UTC monthly refill maximum. Existing balances and pending grants are
+honored when new signup bonuses end.
 
 ## Consequences
 

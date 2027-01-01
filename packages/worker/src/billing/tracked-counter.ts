@@ -8,7 +8,7 @@ import { nanosPerDollar } from '#universal/tracked-pricing.ts'
 
 // One row per UTC month. The exact counter includes work that finished
 // after exhaustion. Only the covered part can ever be settled.
-// Enable only outbound fetch billing for orgs still on subscription billing.
+// Daily fetch counts include subscription traffic even when billing excludes its cost.
 export const fetchBilling = { chargeLegacyFetches: false }
 export const nanosPerCent = nanosPerDollar / 100
 export const monthlyCreditCapNanos = monthlyCreditCapCents * nanosPerCent
