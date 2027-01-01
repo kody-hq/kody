@@ -359,14 +359,18 @@ type FleetUsersAffectedElevatedEvent = {
 The hourly sweep samples the top ~15 active accounts in the UTC month against
 their effective plan (base plan for inbound email). Filter by `kind`:
 
-- `approaching` at 80%; `reached` at 100%. A jump straight to 100% claims both
-  thresholds but emits only `reached`. Staying above a threshold does not
-  repeat; falling below can re-arm it.
+- The [sweep](../../packages/worker/src/app/usage-entitlement-alerts.ts) emits
+  `reached` at 100% of a plan limit. Accounts that don’t use activity credits
+  also get `approaching` above 80% and below 100%. The sweep skips
+  `outbound_fetches_per_day` and limits with no percentage. A jump straight to
+  100% claims both thresholds and emits `reached`. Falling below a threshold can
+  re-arm it.
 - Non-admin runtime over 24h (execute, jobs, workflows combined) this month.
 - Unique Worker monthly cost at Free $2, Standard $12, or Pro $49; admin and Max
   do not page.
-- Non-admin 100% unique execute-worker cap on three of the last seven UTC days.
-  Durable hit keys retain a hit even if usage falls below the cap that day.
+- Non-admin accounts that don’t use activity credits reach the unique
+  execute-worker cap on three of the last seven UTC days. Durable hit keys
+  retain a hit even if usage falls below the cap that day.
 
 No Queue or DLQ. An unclaimed crossing can retry next hour. Use the operator
 dashboards in the payload and the stable `user.id`; the event grants no

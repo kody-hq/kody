@@ -928,6 +928,10 @@ GROUP BY username, package, disposition
   prefix `derived-cache:v1:`, owner + month), falling back to D1. Rows show
   `caughtCount` beside `errorCount`. One account per view, so reads stay O(1);
   per-package caught detail stays in AE (`blob3` + `blob4 = 'caught'`).
+  [Admin usage](../../../packages/worker/src/admin/entitlement-consumption.ts)
+  reports monthly allowance usage separately from the prepaid balance when
+  available. Zero and unlimited limits have a null `percentOfLimit`. Warnings
+  start at 100% for accounts using activity credits and above 80% for others.
 - **Fleet visibility**
   ([Admin insights](https://admin-insights--kody-ops.kody.run/),
   `admin/fleet-usage-insights.ts`): `LIMIT`-bounded current-month SQL over
@@ -951,15 +955,16 @@ GROUP BY username, package, disposition
   `app/usage-entitlement-alerts.ts`): hourly over the same ~15 accounts, scored
   against the **effective** plan (with gift and referral overlays), except
   `email_receives_per_day`, scored against the base plan like inbound
-  enforcement. Emits `fleet.entitlement.crossed` once per first crossing of: 80%
-  or 100% of a plan limit; for non-admins, monthly execute + job_run +
-  workflow_run duration over `fleetRuntimeDurationAlertThresholdMs` (24h),
-  unique-worker cost reaching Free $2 / 1,000 days, Standard $12, Pro $49, or
-  100% of `execute_unique_workers_per_day` on three of the last seven UTC days.
-  Admin dogfooding can still appear as an entitlement crossing. Claims use
-  `fleet-entitlement-crossing:v1`; execute-cap days also write
-  `fleet-entitlement-hit:v1` so a later dip does not erase the count. Links use
-  `joinAppUrl` (no `//admin`)
+  enforcement. Emits `fleet.entitlement.crossed` at the same thresholds as admin
+  usage warnings, excluding `outbound_fetches_per_day`. For non-admins, the
+  sweep also checks monthly execute + job_run + workflow_run duration over
+  `fleetRuntimeDurationAlertThresholdMs` (24h) and unique-worker cost reaching
+  Free $2 / 1,000 days, Standard $12, Pro $49. For non-admins who don’t use
+  activity credits, it also checks for 100% of `execute_unique_workers_per_day`
+  on three of the last seven UTC days. Admin dogfooding can still appear as an
+  entitlement crossing. Claims use `fleet-entitlement-crossing:v1`; execute-cap
+  days also write `fleet-entitlement-hit:v1` so a later dip does not erase the
+  count. Links use `joinAppUrl` (no `//admin`)
   ([admin events](../../guides/admin-events.md#fleetentitlementcrossed-admins)).
 - **Fleet package error rate** (same lane): ungrouped AE totals for
   `package_export`, `package_static_call`, `job_run`, `workflow_run`, last hour

@@ -213,18 +213,16 @@ Auth burst events include counts and hashed-source and account aggregates, not
 individual hashes. These events omit identities, client IDs, emails, tokens,
 recipients, and message content.
 
-Admin-configured notification packages may also receive a metadata-only
-`fleet.entitlement.crossed` event when a swept account first crosses 80% or 100%
-of a plan-limit resource, when a non-admin account first exceeds the monthly
-runtime-duration threshold, when a non-admin account first reaches a plan-aware
-unique Dynamic Worker cost threshold, or when a non-admin account first hits the
-execute cap on three of the last seven UTC days. Entitlement events include
-stable user id, username, resource counts, and admin dashboard URLs;
-runtime-duration events include stable user id, username, `total_duration_ms`,
-`threshold_ms`, and admin dashboard URLs; unique-worker-cost and
-repeated-execute events include the counts that tripped the threshold and admin
-dashboard URLs. These event kinds omit emails, plans, secrets, package source,
-and unrelated account content.
+Admin-configured notification packages may also receive a
+[`fleet.entitlement.crossed` event](../guides/admin-events.md#fleetentitlementcrossed-admins)
+for plan limits, runtime duration, unique Dynamic Worker costs or repeated
+execute caps. Entitlement events include stable user id, username, resource
+counts, and admin dashboard URLs; runtime-duration events include stable user
+id, username, `total_duration_ms`, `threshold_ms`, and admin dashboard URLs;
+unique-worker-cost and repeated-execute events include the counts that tripped
+the threshold and admin dashboard URLs. These
+[event payloads](../../packages/worker/src/usage/fleet-entitlement-crossing-subscription-event.ts)
+omit emails, plans, secrets, package source, and unrelated account content.
 
 ## Session analytics (opt-in)
 

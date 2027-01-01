@@ -922,11 +922,16 @@ for the signed-in person in the current workspace, newest first, ten at a time
 
 ### How Approve all runs
 
-Each item uses its package page's approval path. Up to four groups run in
-parallel with per-item progress; within a package: picks, capabilities, then
-publish. Packages whose published artifacts depend on each other share a group,
-dependency first (lookup errors fall back to serial by type). `waitUntil` keeps
-it running if the tab closes
+Approve all reports progress for each item and runs up to
+[two groups](../../packages/worker/universal/approval-bundles.ts) in parallel.
+Within a package, Kody approves credential picks, then capabilities, then the
+publish. Dependent packages share a group and run dependency first.
+
+On D1 overload, the batch pauses and processes remaining items one at a time. If
+the
+[retry budget](../../packages/worker/src/approval-bundles/approval-overload.node.test.ts)
+runs out, Kody reports an overload for each pending item. `waitUntil` keeps the
+batch running if the tab closes
 ([ordering](../../packages/worker/src/app/approval-bundle-decisions.ts),
 [stream](../../packages/worker/start/server/approval-bundles.ts)).
 
