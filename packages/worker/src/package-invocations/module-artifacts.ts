@@ -75,6 +75,7 @@ import {
 	McpCallerError,
 } from '#worker/errors/caller-error.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
+import { UserCodeError } from '#worker/user-code-error.ts'
 import { publishOutsideCloudAdvice } from '#worker/repo/isolated-runner-limit-message.ts'
 import {
 	outboundTimeoutMs,
@@ -454,6 +455,9 @@ async function rebuildModuleArtifactInIsolate(
 		(inner, causeMessage) => new Error(causeMessage, { cause: inner }),
 		undefined,
 	)
+	if (!outcome.callerError && outcome.name === 'UserCodeError') {
+		throw new UserCodeError(message, { cause })
+	}
 	const error = outcome.callerError
 		? new McpCallerError(message, { cause })
 		: new Error(message, { cause })
