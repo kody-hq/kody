@@ -2,6 +2,7 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { isUserCodeError } from '#worker/user-code-error.ts'
 import { executeBundleResourceLimitMessage } from '#mcp/execute-bundle-limit-messages.ts'
 import { durableObjectIsolateMemoryResetMessage } from '#worker/sentry-options.ts'
 import {
@@ -11,6 +12,7 @@ import {
 	type IsolatedExecuteBundleRequest,
 } from './isolated-execute-bundle.ts'
 import * as moduleGraph from './module-graph.ts'
+import { SavedPackageNotFoundError } from './package-import-resolution.ts'
 
 vi.mock('./module-graph.ts', async () => {
 	const actual = await vi.importActual<typeof moduleGraph>('./module-graph.ts')
@@ -540,6 +542,42 @@ test('a failed build reports the same error from the pool as from its own instan
 		const code = freshCode(`after-failure-${index}`)
 		const bundle = await build(pooled.env, { org: 'org-failure-pooled', code })
 		expect(bundle.modules['main.js']).toBe(code)
+	}
+})
+
+test('a build that fails on user code stays a user code error from the pool and from its own instance, and a platform failure does not', async () => {
+	const missing = freshCode('missing-package')
+	const broken = freshCode('platform-failure')
+	vi.mocked(moduleGraph.buildKodyModuleBundle).mockImplementation(
+		async (input) => {
+			if (input.sourceFiles['main.ts'] === missing) {
+				throw new SavedPackageNotFoundError(
+					'@acme/factory',
+					'This package is saved in org "acme".',
+				)
+			}
+			throw new Error('Bundler crashed.')
+		},
+	)
+	const failureOf = async (env: Env, code: string) => {
+		try {
+			await build(env, { org: 'org-user-code', code })
+		} catch (error) {
+			if (error instanceof Error) return error
+		}
+		throw new Error('Expected the build to fail.')
+	}
+
+	for (const env of [createEnv().env, createEnv({ poolBusy: true }).env]) {
+		const userFailure = await failureOf(env, missing)
+		expect(isUserCodeError(userFailure)).toBe(true)
+		expect(userFailure.name).toBe('SavedPackageNotFoundError')
+		expect(userFailure.message).toBe(
+			'Saved package "@acme/factory" was not found in this org. This package is saved in org "acme".',
+		)
+		const platformFailure = await failureOf(env, broken)
+		expect(isUserCodeError(platformFailure)).toBe(false)
+		expect(platformFailure.message).toBe('Bundler crashed.')
 	}
 })
 

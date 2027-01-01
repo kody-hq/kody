@@ -35,6 +35,7 @@ import {
 } from '#worker/errors/caller-error.ts'
 import { executeBundleResourceLimitMessage } from '#mcp/execute-bundle-limit-messages.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
+import { isUserCodeError, UserCodeError } from '#worker/user-code-error.ts'
 import {
 	collectLiteralImportSpecifiers,
 	getBarePackageNameFromSpecifier,
@@ -65,7 +66,14 @@ export type IsolatedExecuteBundleRequest = {
 
 export type IsolatedExecuteBundleOutcome =
 	| { ok: true; bundle: RuntimeBundle }
-	| { ok: false; name: string; message: string; callerError: boolean }
+	| {
+			ok: false
+			name: string
+			message: string
+			callerError: boolean
+			/** Absent from instances deployed before it existed. */
+			userCodeError?: boolean
+	  }
 
 /**
  * Marks an answer as coming from code that admits one build at a time. The
@@ -166,7 +174,9 @@ export async function buildExecuteModuleBundle(input: {
 	if (outcome.ok) return outcome.bundle
 	const error = outcome.callerError
 		? new McpCallerError(outcome.message)
-		: new Error(outcome.message)
+		: outcome.userCodeError
+			? new UserCodeError(outcome.message)
+			: new Error(outcome.message)
 	error.name = outcome.name
 	throw error
 }
@@ -244,7 +254,9 @@ function readPooledExecuteBundleReply(
 		outcome.ok === false &&
 		typeof outcome.name === 'string' &&
 		typeof outcome.message === 'string' &&
-		typeof outcome.callerError === 'boolean'
+		typeof outcome.callerError === 'boolean' &&
+		(outcome.userCodeError === undefined ||
+			typeof outcome.userCodeError === 'boolean')
 	) {
 		return answer as PooledExecuteBundleReply
 	}
@@ -315,6 +327,7 @@ export function createExecuteBundleBuildIsolate() {
 				name: error instanceof Error ? error.name : 'Error',
 				message: getErrorMessage(error),
 				callerError: isMcpCallerError(error),
+				userCodeError: isUserCodeError(error),
 			}
 		} finally {
 			buildsRunning -= 1
