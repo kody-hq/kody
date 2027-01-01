@@ -1681,9 +1681,9 @@ export type StripePaymentIntent = InferOutput<typeof paymentIntentSchema>
 
 /**
  * Charge a saved card off-session (credit auto-refill). Confirms
- * immediately; a card that needs the customer present comes back with a
- * non-`succeeded` status or a 402, and the caller treats both as a failed
- * refill.
+ * immediately. Usage billing fails the refill on a 402, cancellation,
+ * requires_payment_method or requires_action. Other unconfirmed outcomes
+ * stay pending for reconciliation.
  */
 export async function createOffSessionPaymentIntent(
 	env: StripeEnv,

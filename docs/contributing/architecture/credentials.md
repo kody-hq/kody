@@ -284,11 +284,11 @@ credentials.
 7. **Name collisions:** an org and a personal credential with the same name
    return `credential_ambiguous` listing both; the caller retries with
    `{ name, scope }`.
-8. **Drift:** a need that auto-resolved becomes ambiguous when a second match is
-   added, and the error carries a ready-to-retry call. Pinned trigger mappings
-   store ids and do not drift; a trigger need without an override follows the
-   current defaults on each run. There is no global default credential
-   (per-person and org default mappings are the only defaults).
+8. **Drift:** a second match can make an automatic choice ambiguous. A
+   remembered package pick takes precedence over new candidates. Pinned trigger
+   mappings store IDs. A trigger need without an override follows the current
+   defaults and
+   [package preferences](../contracts/credential-mappings-api.md#resolution-order).
 
 ### Errors
 
@@ -695,7 +695,8 @@ are the long-term design, not an interim step.
   Unusable refs in a default are skipped. A publish that adds needs while the
   package has live enablements gets a check note.
 - **Resolution order:** call map, then trigger mapping, then the person's
-  default, then the org default, then auto-resolve (rule 3).
+  default, then the org default, then package preferences, then auto-resolve
+  (rule 3).
 - **Authority is unchanged:** a mapping grants nothing. Runs still need the
   actor's Use plus `package:execute`, and option lists stay filtered by Use.
 - **How picks change:** agents propose mapping changes. One Approve on the

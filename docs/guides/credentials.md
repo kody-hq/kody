@@ -676,7 +676,16 @@ Kody checks these in order:
    `--credential github=id:<credential-id>` in the CLI.
 2. Mapping on the trigger that started the run.
 3. Your personal default, then the org default, on the **entry package**.
-4. A single usable credential matching the need.
+4. For eligible package runs, your remembered pick, then a single live package
+   Key named for the need, then your provider default if the need key matches
+   the provider.
+5. A single usable credential matching the need.
+
+If the package has a recorded decline or a saved preference is unavailable,
+choose a credential on the package's **Credentials** tab. See the
+[preference rules](../contributing/contracts/credential-mappings-api.md#resolution-order)
+and
+[runtime selection](../../packages/worker/src/credentials/credential-client.ts).
 
 Get IDs with `credentialList` or **Credentials**. For a `multiple` need, pass an
 array of picks; `[]` intentionally selects none. An unknown map key warns on
@@ -696,7 +705,7 @@ Every credential error is structured: it has a `code`, a message, and
 
 | Code                         | Meaning                                                                                 |
 | ---------------------------- | --------------------------------------------------------------------------------------- |
-| `credential_unbound`         | No credential you can use matches the need                                              |
+| `credential_unbound`         | No usable match, an empty mapping, a decline, or an unavailable preference              |
 | `credential_required`        | A required executor need has no connected credential before a direct run                |
 | `credential_ambiguous`       | More than one matches; `options` lists them by name/scope                               |
 | `credential_not_found`       | The named credential is missing or not usable by you                                    |

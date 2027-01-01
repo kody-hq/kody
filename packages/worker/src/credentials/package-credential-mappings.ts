@@ -9,7 +9,8 @@ import {
  * with their default mappings, its triggers with the viewer's overrides, and
  * what a run would use for each. Everything is seen as the viewer: options
  * and effective mappings hold only credentials they can Use, and only their
- * own `mine` layer and enablements show. Nothing here reads a value.
+ * own `mine` layer shows. Webhooks can show another enabler read-only.
+ * Nothing here reads a value.
  */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'

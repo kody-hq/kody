@@ -796,8 +796,16 @@ returns 503.
 
 - `checkout.session.completed`: link and refresh (or credit the wallet when
   `metadata.kody_credit_top_up=1`).
-- `customer.subscription.updated` / `.deleted`, `invoice.payment_failed`:
-  refresh by `orgs.stripe_customer_id` (no user email).
+- `checkout.session.expired`: expire the reserved top-up or release the
+  promotion code reservation.
+- `payment_intent.succeeded`, `.canceled` and `.payment_failed`:
+  [reconcile pending auto-refills](../../../packages/worker/src/billing/usage-payments.ts)
+  against the PaymentIntent status.
+- `customer.subscription.updated` / `.deleted`: try to
+  [settle a confirmed switch](../../../packages/worker/src/billing/subscription-switch.ts)
+  from the cancellation receipt before refreshing the subscription.
+- `invoice.payment_failed`: refresh by `orgs.stripe_customer_id` (no user
+  email).
 - `invoice.paid`: stamp `referral_first_paid_at`, then the referral path.
 - Unknown types: `200`.
 
@@ -819,14 +827,18 @@ refresh stays an error so the caller or Stripe retries.
 ## Monthly safety caps
 
 Usage billing has one $2,500 credit ceiling per organization per UTC month.
-UserMeter counts usage covered by the allowance and prepaid credits, internal
-write costs and legacy overage debits together. Legacy debits count at face
-value. One input alone reaches it at 250,000 worker days, 25 billion verified
-CPU milliseconds, 500 billion customer or platform rows read, 500 million
-attributable writes or 125 million runs. The shared usage rates determine the
-equivalent thresholds in `packages/worker/universal/monthly-safety-caps.ts`. The
-sampled rollup meters are diagnostic for these organizations. Guest trials
-retain explicit limits until claim.
+[UserMeter](../../../packages/worker/src/billing/tracked-counter.ts) counts
+priced activity even when work finishes after funds run out. The ceiling
+includes internal write costs and posted legacy overage debits at face value.
+[Settlement](../../../packages/worker/src/billing/tracked-usage.ts) debits the
+wallet for whole microdollars of covered usage above the allowance, less
+previous debits for the month. One input alone reaches it at 250,000 worker
+days, 25 billion verified CPU milliseconds, 500 billion customer or platform
+rows read, 500 million attributable writes or 125 million runs. The shared usage
+rates determine the equivalent thresholds in
+`packages/worker/universal/monthly-safety-caps.ts`. The sampled rollup meters
+are diagnostic for these organizations. Guest trials retain explicit limits
+until claim.
 
 Without a UserMeter binding, Free uses `usageMonthlySafetyCapLimits` in
 `packages/worker/universal/monthly-safety-caps.ts`, including 250,000 worker

@@ -46,10 +46,18 @@ prompts, or examples.
 The
 [placeholder publish check](../../packages/worker/src/credentials/legacy-placeholder-publish-gate.ts)
 rejects added executable placeholder sites relative to the serving commit (an
-empty baseline for a first publish). An incomplete serving baseline produces a
-warning instead of counting every site as new. Without detected additions,
-retained sites or an incomplete proposed scan can also produce a warning. For an
-operator-assisted migration, see
+empty baseline for a first publish). A complete scan that matches an
+[exact rollback](../../packages/worker/src/credentials/legacy-migration-sites.ts)
+to the previous serving snapshot produces a warning. An incomplete serving
+baseline produces a warning instead of counting every site as new. Without
+detected additions, retained sites or an incomplete proposed scan can also
+produce a warning.
+
+If publish can proceed, it also warns when the
+[token scan](../../packages/worker/src/package-codemods/codemods/0010-detect-legacy-credential-patterns.ts)
+detects a call to `secretJwtSign` or `oauthClientCredentials` without a literal
+`tokenFormat` of `'client'` or `'structured'`. Use `tokenFormat: 'client'` and
+`client.fetch()`. For an operator-assisted migration, see
 [codemod 0022](../contributing/package-codemod-catalog.md#0022-migrate-legacy-credentials).
 
 When the [fetch gateway](../../packages/worker/src/mcp/fetch-gateway.ts) records

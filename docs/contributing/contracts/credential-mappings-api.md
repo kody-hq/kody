@@ -50,7 +50,14 @@ First step that yields a mapping wins for `credential(key)`:
    runs only, #3599).
 2. **Trigger mapping** of the run's enablement.
 3. **Default mapping**: `mine`, then `org`.
-4. **Auto-resolve**: exactly one candidate (ADR 0068 rule 3).
+4. **[Package preferences](../../../packages/worker/src/credentials/credential-preferences.ts)**:
+   for a person running trusted packages in the org, check for a decline on
+   either package, then a remembered pick for the need and provider, then a live
+   package Key auto-picked by name, then the person's provider default when the
+   need key equals the provider. Both entry and calling packages must belong to
+   the org and any community forks must be adopted. Package apps, publisher
+   needs and owner credentials for visitors skip these preferences.
+5. **Auto-resolve** using the candidate rules (ADR 0068 rule 3).
 
 Steps 2 and 3 read the run's entry package even when a dependency calls (the
 caller if it is an entry, else the first entry whose pinned closure has the key;
@@ -109,13 +116,15 @@ Source of truth:
   are refs the viewer cannot Use (deleted or Use revoked; ids only).
 - `CredentialMappingChange.credentials: null` clears the override (inherit).
 - `EffectiveCredentialMapping.source`: `call` | `trigger` | `mine` | `org` |
-  `auto` | `none`. `status`:
+  `declined` | `previous` | `packageKey` | `providerDefault` | `auto` | `none`.
+  `status`:
   - `ready`: a run would use `credentials`.
   - `none`: mapped to `[]`; the need is unbound.
   - `unbound`: nothing mapped, no provider match; kind-matching credentials with
     no provider sit in `candidates` as possible links.
   - `ambiguous`: several `candidates`.
-  - `unusable`: a trigger mapping names a credential the enabler cannot Use.
+  - `unusable`: an unusable trigger mapping, a decline, or a remembered pick or
+    provider default missing from the eligible options.
   - `expired`: bound to a past-expiry Key (a sole auto-pick stays in
     `credentials`; several expired-only matches for a non-`multiple` need sit in
     `candidates`); runtime still refuses expired values.
