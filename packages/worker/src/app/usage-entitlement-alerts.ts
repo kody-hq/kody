@@ -22,13 +22,10 @@ import {
 import { dispatchFleetEntitlementCrossingSubscriptionEvent } from '#worker/usage/fleet-entitlement-crossing-subscriptions.ts'
 
 /**
- * Hourly fleet usage / entitlement crossing check. The admin insights page
- * surfaces the same bounded sweep; this lane emits one
- * `fleet.entitlement.crossed` event per 80% or 100% crossing, per
- * first-over-threshold runtime-duration month, per first-over-threshold
- * unique Dynamic Worker cost month, and per first execute-cap train (three
- * of the last seven UTC days at 100%) so an admin package can notify
- * operators. Staying over the same threshold does not emit again.
+ * The hourly sweep shares the admin insights sample. It reports plan limits
+ * at 100% and, for accounts that don’t use activity credits, above 80%.
+ * Non-admin accounts also trigger monthly runtime and unique Worker cost
+ * alerts. Repeated execute-cap alerts skip accounts using activity credits.
  */
 
 const fleetEntitlementCrossingKvKeyPrefix = 'fleet-entitlement-crossing:v1'

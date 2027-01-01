@@ -7,7 +7,7 @@ import {
 /** Decimal bytes, like Cloudflare's D1 `file_size` and the DR size contract. */
 export const appDbStorageWarnBytes = 2_000_000_000
 export const appDbStorageActBytes = 4_000_000_000
-/** DR backups refuse a D1 `file_size` at or over this (`maximumSupportedD1BackupBytes`). */
+/** Upper bound for the DR readiness ceiling (`maximumSupportedD1BackupBytes`). */
 export const appDbStorageDrRefusalBytes = 4_500_000_000
 export const appDbStorageTopTablesDefault = 20
 export const appDbStorageTopTablesMax = 100
