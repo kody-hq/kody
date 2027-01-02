@@ -48,8 +48,19 @@ The
 rejects added executable placeholder sites relative to the serving commit (an
 empty baseline for a first publish). An incomplete serving baseline produces a
 warning instead of counting every site as new. Without detected additions,
-retained sites or an incomplete proposed scan can also produce a warning. For an
-operator-assisted migration, see
+retained sites or an incomplete proposed scan can also produce a warning. A
+complete scan that adds sites can still pass with a warning when the source
+passes the
+[rollback check](../../packages/worker/src/credentials/legacy-migration-sites.ts)
+for the immediately preceding serving snapshot.
+
+Publish also warns when the
+[token scanner](../../packages/worker/src/package-codemods/codemods/0010-detect-legacy-credential-patterns.ts)
+finds `secretJwtSign` or `oauthClientCredentials` calls without a literal
+`tokenFormat` of `'client'` or `'structured'`. Use `tokenFormat: 'client'` and
+call `client.fetch()`.
+
+For an operator-assisted migration, see
 [codemod 0022](../contributing/package-codemod-catalog.md#0022-migrate-legacy-credentials).
 
 When the [fetch gateway](../../packages/worker/src/mcp/fetch-gateway.ts) records

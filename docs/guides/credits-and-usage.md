@@ -15,7 +15,8 @@ hour. Everyone in the organization shares the same monthly amounts.
 
 ## What counts
 
-Each organization gets $10 in free credits each calendar month.
+The standard monthly allowance is $10 per organization. Organizations created at
+or before the launch of usage billing keep their higher allowance.
 
 **Usage** shows included credit and purchased or other credit separately. Usage
 spends included credit first. At the start of each month, included credit resets

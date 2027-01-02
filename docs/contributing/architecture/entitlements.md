@@ -132,12 +132,22 @@ Existing subscriptions on `STRIPE_PRO_PRICE_ID` or `STRIPE_PRO_YEARLY_PRICE_ID`
 use `proCreditsPlanLimits`. Retired Standard and Pro prices retain their plan
 with the Free floor.
 
-**Eligibility.** `orgs.stripe_credits_eligible` (Stripe refresh writes it when
-the price is a configured Pro price) OR `orgs.admin_credits_eligible` (set only
-by `adminOrgCreditEligibilitySet`, never by Stripe). `resolveCreditWalletState`
-returns `none` unless the effective plan is `pro` and eligible, then `funded`
-(balance > 0) or `empty`. Free, retired Standard and `max` are always `none`;
-gift, referral, retired and manual Pro are `none` unless admin-eligible.
+**Usage billing.** The
+[UserMeter counter](../../../packages/worker/src/billing/tracked-counter.ts)
+caches nonempty D1 funding results for one month key at a time for up to 60
+seconds. It refreshes before returning a cached stop or limiting a batch based
+on cached funds or cap space. Snapshots read fresh funding. The
+[hourly settlement](../../../packages/worker/src/billing/tracked-usage.ts)
+subtracts posted debits from cumulative covered usage above the allowance and
+debits up to the available wallet balance.
+
+**Pro wallet eligibility.** `orgs.stripe_credits_eligible` (Stripe refresh
+writes it when the price is a configured Pro price) OR
+`orgs.admin_credits_eligible` (set only by `adminOrgCreditEligibilitySet`, never
+by Stripe). `resolveCreditWalletState` returns `none` unless the effective plan
+is `pro` and eligible, then `funded` (balance > 0) or `empty`. Free, retired
+Standard and `max` are always `none`; gift, referral, retired and manual Pro are
+`none` unless admin-eligible.
 
 **Include, credits, stop** ([0051](../decisions/0051-include-credits-stop.md),
 org seats in [0065](../decisions/0065-org-seats-and-prepaid-credits.md)). The
@@ -250,13 +260,10 @@ org or amount is a caller error
 Deprecated `adminCreditGrant` and `adminCreditWalletGet` target the personal
 org.
 
-**Signup welcome credits.** Each new person account gets
-`signupWelcomeCreditCents` as an `admin_grant` with id
-`signup_welcome:{stableUserId}`. The balance is held until the account is
-credit-eligible Pro. Best-effort: inserts set
-`orgs.signup_welcome_credits_pending = 1`; logins and usage loads call
-`reconcileSignupWelcomeCreditsIfPending`. When Stripe later turns eligibility
-on, `forgiveCreditUsageBeforeUnlock` keeps Free-period usage from being charged.
+**Legacy signup credits.** New accounts receive the monthly allowance.
+[`reconcileSignupWelcomeCreditsIfPending`](../../../packages/worker/src/billing/signup-welcome-credits.ts)
+retries earlier grants flagged by `orgs.signup_welcome_credits_pending` using
+the original ledger ID.
 
 **Admin eligibility without Stripe:** set the manual plan to `pro`
 (`adminOrgPlanSet`), fund it (`adminOrgCreditGrant`), then
@@ -796,8 +803,14 @@ returns 503.
 
 - `checkout.session.completed`: link and refresh (or credit the wallet when
   `metadata.kody_credit_top_up=1`).
-- `customer.subscription.updated` / `.deleted`, `invoice.payment_failed`:
-  refresh by `orgs.stripe_customer_id` (no user email).
+- `checkout.session.expired`: release the matching pending usage checkout or
+  promotion reservation.
+- `payment_intent.succeeded`, `payment_intent.canceled` and
+  `payment_intent.payment_failed`: reconcile the matching pending usage refill.
+- `customer.subscription.updated` / `.deleted`: check for a confirmed
+  [subscription switch](../../../packages/worker/src/billing/subscription-switch.ts)
+  before refreshing the subscription.
+- `invoice.payment_failed`: refresh by `orgs.stripe_customer_id`.
 - `invoice.paid`: stamp `referral_first_paid_at`, then the referral path.
 - Unknown types: `200`.
 
