@@ -17,11 +17,14 @@ checkout, plan moves and paid seat increases. Webhooks, the billing portal,
 cancellation and seat decreases stay open for existing subscriptions. The free
 organization limit and the comped seat cap no longer bind.
 
-The planned prepaid exception covers wallet top-ups and customer-enabled
-auto-refill. Both stay closed until the purchase controls ship. Refill starts
-off. Customers can adjust its $25 threshold, $500 target and $2,500 UTC monthly
-refill maximum. Existing balances and pending grants are honored when new signup
-bonuses end.
+Usage-billed organizations can buy prepaid credits and opt into auto-refill.
+[Checkout](../../../packages/worker/src/billing/credit-top-ups.ts) and
+[auto-refill](../../../packages/worker/src/billing/usage-payments.ts) share one
+pending payment per organization. Each reserves the payment before contacting
+Stripe and uses its ID for idempotency. An uncertain charge stays pending until
+reconciliation. Refill starts off. Customers can adjust its $25 threshold, $500
+target and $2,500 UTC monthly refill maximum. Existing balances and pending
+grants are honored when new signup bonuses end.
 
 ## Consequences
 
@@ -32,9 +35,11 @@ the product. This change sends no customer email.
 ## Owner-confirmed conversion
 
 Grandfathered subscriptions have unlimited members and continue until the owner
-opts in. For both monthly and annual invoices, prorate the actual amount paid
-over the service period and credit each unused dollar as $1 in the existing
-wallet. Preserve balances and refill preferences.
+opts in. For monthly and annual invoices, the
+[preview](../../../packages/worker/src/billing/subscription-value-preview.ts)
+prorates eligible lines and caps the credit by the unused share of the actual
+payment and the amount left after prior credits. Preserve balances and refill
+preferences.
 
 When an owner switches, the organization receives its monthly allowance. The
 standard amount is \$10. Unused monthly credits expire. Usage draws on the

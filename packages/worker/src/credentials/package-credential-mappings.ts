@@ -7,9 +7,9 @@ import {
  * The package credentials view (contract: docs/contributing/contracts/
  * credential-mappings-api.md, "Package credentials API"): a package's needs
  * with their default mappings, its triggers with the viewer's overrides, and
- * what a run would use for each. Everything is seen as the viewer: options
- * and effective mappings hold only credentials they can Use, and only their
- * own `mine` layer and enablements show. Nothing here reads a value.
+ * what a run would use for each. The view shows the viewer's own `mine`
+ * mappings and enablements. Another person's webhook can appear read-only.
+ * Credential refs describe the selection without reading credential values.
  */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
