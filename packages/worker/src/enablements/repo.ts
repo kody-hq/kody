@@ -738,7 +738,7 @@ export async function listAdminSubscriptionTargets(input: {
 	}
 }
 
-/** Every enablement in an org, including off ones, for listing and backfill. */
+/** List org enablements, excluding off rows unless includeOff is true. */
 export async function listEnablementsForOrg(input: {
 	db: D1Database
 	orgId: string
