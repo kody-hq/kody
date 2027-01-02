@@ -1,6 +1,6 @@
 /**
- * All plans use the exact combined UserMeter ceiling. Rollup checks remain
- * for explicit guest restrictions and callers without a meter binding.
+ * UserMeter checks the combined ceiling and usage allowance. Check rollups
+ * for entitlements with a ceiling override or callers without a meter binding.
  */
 import { monthlyCreditCapNanos } from '#worker/billing/tracked-counter.ts'
 import { nanosPerDollar } from '#universal/tracked-pricing.ts'
@@ -130,8 +130,8 @@ export type MonthlySafetyCapGateSurface =
 	| 'execute_admission'
 
 /**
- * Hard stop at 100% of any monthly safety cap. When the entitlement includes
- * override data, verify cached stops and any admission that depends on a raise.
+ * Apply any rollup checks before the independent UserMeter check. The
+ * enforcement flag controls only rollup stops.
  */
 export async function assertWithinMonthlySafetyCaps(input: {
 	env?: UserMeterEnv

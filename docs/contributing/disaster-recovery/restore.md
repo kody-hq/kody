@@ -25,12 +25,17 @@ Use read-only DR media credentials (`DR_BACKUP_ACCOUNT_ID`,
 plane. On DR set that signing key and `RESTORE_WORKER_ORIGIN` to the new
 Worker's HTTPS workers.dev origin without a trailing slash.
 
-The Worker accepts signed POSTs only. The signature binds the URL, body, method,
-timestamp and nonce. It rejects requests outside one minute and records each
-accepted nonce once in the audit bucket before dispatch. Review attempt and
-result logs by request ID. The data path requires the StorageRunner and Mailbox
-classes on runtime and platform to be operational. It can run while kody.codes
-is down. Hold ingress through verification.
+The [restore Worker](../../../packages/worker/src/dr/restore-worker.ts) accepts
+signed POSTs to `/stores` and `/mailbox` with no query string and a body of at
+most 256 KiB. The
+[signature verifier](../../../packages/shared/src/dr-restore-signature.ts)
+checks the method, URL, body, timestamp and nonce and rejects timestamps more
+than one minute from the Worker clock. Before dispatch, the Worker conditionally
+creates `requests/<nonce>` in the audit bucket. A
+[repeated nonce returns 409](../../../packages/worker/src/dr/restore-worker.node.test.ts).
+Review attempt and result logs by request ID. The data path requires the
+StorageRunner and Mailbox classes on runtime and platform to be operational. It
+can run while kody.codes is down. Hold ingress through verification.
 
 ### Dashboard routes
 

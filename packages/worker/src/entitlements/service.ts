@@ -1955,8 +1955,8 @@ export type ConsumeDailyEntitlementInput = {
 
 /**
  * Atomically consume one daily entitlement unit via UserMeter, throwing
- * EntitlementLimitError when the plan limit would be exceeded. Cold keys
- * initialize at zero (concurrent-safe); warm path awaits only the DO RPC.
+ * EntitlementLimitError when the plan limit would be exceeded. Resolve the
+ * live limits and check monthly caps before the atomic counter operation.
  * Daily counters live only in UserMeter (no D1 daily-counter table).
  */
 export async function consumeDailyEntitlement(
@@ -2118,8 +2118,7 @@ async function resolveDailyEntitlementWindow(input: {
 }): Promise<DailyEntitlementWindow> {
 	const resource = input.resource
 	const now = input.now ?? new Date()
-	// Cached plan resolution: this runs on every new execute worker; the UserMeter call after it is the only
-	// counter state that must be fresh. Overrides are read live in parallel.
+	// Read applicable overrides in parallel with the cached plan.
 	const cachedEntitlement = await withLiveLimitOverrides({
 		db: input.db,
 		orgId: input.userId,

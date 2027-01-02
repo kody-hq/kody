@@ -75,7 +75,7 @@ const realDatabases = new WeakMap<object, D1Database>()
 /**
  * Read the flag's global row from the primary and keep it for this isolate.
  * Requests never wait on it: until the first read lands the flag is off, and
- * a change reaches an isolate within {@link rolloutTtlMs}.
+ * the first request after {@link rolloutTtlMs} schedules a refresh.
  */
 export function refreshD1ReplicaReadRollout(env: Env): Promise<void> {
 	const real = realDatabases.get(env)

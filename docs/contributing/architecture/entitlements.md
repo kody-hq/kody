@@ -161,11 +161,13 @@ to Free.
   `isPastIncludeStopResource` (execute, job runs, automation) once any meter is
   past this UTC month's include (`resolvePastIncludeStop`), before spending
   daily quota. Usage comes from hourly `usage_rollups`, so the stop can trail by
-  about an hour. The stop rechecks the entitlement uncached before throwing.
-  Outbound fetches are exempt (they run inside an admitted run). The org budget
-  gate runs after the stop.
-- **Package apps** have no daily counter. `buildPackageAppWorker` applies
-  `assertWithinComputeInclude` through a circuit breaker
+  about an hour. The stop rechecks the entitlement uncached before throwing. The
+  org budget gate runs after the stop. Outbound fetches skip this Pro include
+  check and use the monthly safety and allowance checks below.
+- **Package apps** have no daily counter. For non-preview requests,
+  [`buildPackageAppWorker`](../../../packages/worker/src/package-runtime/package-app.ts)
+  checks the billed org with `assertWithinUsageAllowance` before invocation. It
+  also applies `assertWithinComputeInclude` through a circuit breaker
   (`package-app-usage-breaker.ts`): closed, it checks after the response (at
   most once per org and visitor per 5 s per isolate); a denial writes a KV deny
   entry for a 10 s cooldown; then one half-open probe per isolate re-checks
@@ -305,13 +307,21 @@ Counters consume only when the context has a `userId`, keyed by the billing org
   `wallet_guard_limit_hit`. Artifacts-token git requests count only after
   Artifacts accepts the token. An unreachable meter admits (cost ceiling, not
   access check). Raise per org with an override on the guard key.
-- **Outbound fetches** consume in
+- **Outbound fetches** call `checkFetchAllowance` in
   [`executeGatewayFetch`](../../../packages/worker/src/mcp/fetch-gateway.ts)
   before secret expansion, against the billed org (the visiting org for an
-  internal package app). The tracked monthly row stores daily counts beside
-  credit accrual. Historical daily rows contribute only to reporting.
+  internal package app). The gateway then accrues tracked usage when UserMeter
+  is bound. The tracked monthly row stores daily counts beside credit accrual.
+  Historical daily rows contribute only to reporting.
 - **Job runs** consume at the top of `executeJobOnce` before sandbox work.
-  Separate from `scheduled_jobs` stock.
+  Separate from `scheduled_jobs` stock. In production, the
+  [scheduler](../../../packages/worker/src/jobs/service.ts) skips a scheduled
+  occurrence if the job started less than an hour ago and the credit-billed org
+  has zero funding left with auto-refill off. It advances to the next scheduled
+  slot. The [credit forecast](../../../packages/worker/src/jobs/cron-credits.ts)
+  warns in Usage and Waiting when projected spend for the next 24 hours reaches
+  the smaller of remaining funding and monthly safety cap headroom, provided
+  that amount is positive.
 - **Automation invocations** consume in `runSavedPackageModuleOnce` for
   top-level webhooks, subscriptions and workflow steps; nested invokes do not.
   Webhook floods never burn execute quota and vice versa.
@@ -564,9 +574,12 @@ the job row before running. Inbound email resolves its owner by username
 (`findPublicUserIdentityByUsername`).
 
 **Cache:** `getCachedUserEntitlement` is a 60 s per-isolate TTL keyed by D1
-binding, stable id and normalized email; failures are not cached. Only the limit
-can be stale; usage is always fresh. Display surfaces call `getUserEntitlement`
-directly.
+binding, stable id and normalized email. Failed lookups stay uncached. Daily
+counter writes go directly to UserMeter. Its
+[tracked counter](../../../packages/worker/src/billing/tracked-counter.ts)
+caches funding for up to 60 seconds within a month and refreshes it before
+returning a stop based on cached funding. Display surfaces call
+`getUserEntitlement` directly.
 
 ## The error shape
 
@@ -871,11 +884,13 @@ ceiling independently of this flag.
   rate is $0.02 per thousand runs. UserMeter accrues before analytics sampling.
 - **Gate:** `assertWithinMonthlySafetyCaps`
   (`packages/worker/src/entitlements/monthly-safety-caps.ts`) runs before every
-  daily counter, on hosted execute admission, and on the package app and
-  realtime compute check. At the applicable limit it throws
+  daily counter, at hosted execute admission, on outbound fetches and during
+  package app and realtime compute checks. At an enforced safety cap it throws
   `MonthlySafetyCapError` with `code: 'monthly_safety_cap_reached'`, the meter,
   current usage, cap, month and `resetAt`. Open API maps it to HTTP `429` with
-  that code; MCP carries the same details as entitlement metadata.
+  that code. MCP carries the same details as entitlement metadata. Exhausting
+  the usage allowance and available credits raises `ComputeOverageLimitError`
+  instead.
 - **Overrides:** each meter has a `*_safety_cap_per_month` key in
   `limitOverrideKeys`, set with `adminOrgLimitOverridesSet`. When the
   entitlement includes override data,

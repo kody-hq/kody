@@ -692,11 +692,14 @@ Use `alert` to distinguish incident types. The
 Deduplicate on `card.idempotencyKey`. Skipped subscriptions and runs waiting for
 an offline device do not start a cooldown.
 
-- `app_db_primary_pressure` warns when the Worker cannot read overload logs and
-  APP_DB handles at least 4,200 primary batches in ten seconds, or at least
-  3,000 with five or more origin HTTP 503 responses in the same ten seconds.
-  `details.window_primary_batches` and `details.window_origin_503s` describe
-  that window. `details.peak_primary_batches` is the maximum across the
+- If either log query is unavailable and the available events fall below the
+  overload threshold, the
+  [overload check](../../packages/worker/src/d1-overload-alert.ts) checks
+  [APP_DB primary traffic](../../packages/worker/src/d1-primary-pressure.ts).
+  `app_db_primary_pressure` warns at 4,200 primary batches in ten seconds, or at
+  least 3,000 with five or more origin HTTP 503 responses in the same ten
+  seconds. `details.window_primary_batches` and `details.window_origin_503s`
+  describe that window. `details.peak_primary_batches` is the maximum across the
   lookback. Kody sets these thresholds from observed traffic. Check Worker logs
   to confirm the cause. The cooldown is one hour. Warnings share one card per
   UTC day.
