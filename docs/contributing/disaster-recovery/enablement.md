@@ -23,7 +23,7 @@ Work top-to-bottom. Leave gates false until the matching gate item is done.
       allows only `me@kentcdodds.com`; `ACCESS_*` vars match that app.
 - [ ] Control-plane secrets set: `CLOUDFLARE_API_TOKEN`,
       `BACKUP_MANIFEST_SIGNING_PRIVATE_KEY_PKCS8_BASE64`, `DRILL_API_TOKEN`,
-      `RESTORE_CONFIRM_SECRET`, `DR_RESTORE_SECRET`.
+      `RESTORE_CONFIRM_SECRET`.
 
 ## 3. Deploy control plane (still gated off)
 
@@ -43,8 +43,12 @@ Work top-to-bottom. Leave gates false until the matching gate item is done.
 - [ ] Production Worker vars/secrets: `DR_EXPORT_ENABLED` (leave unset/false
       until ready), `DR_BACKUP_ACCOUNT_ID`, `DR_BACKUP_BUCKET_NAME`,
       `DR_BACKUP_ACCESS_KEY_ID`, `DR_BACKUP_SECRET_ACCESS_KEY`,
-      `DR_RESTORE_SECRET` (same value as control plane).
+      `DR_RESTORE_SECRET` for production maintenance routes.
 - [ ] Control plane `PRIMARY_WORKER_ORIGIN` points at production.
+- [ ] Complete the
+      [restore-only Worker setup](./restore.md#restore-only-worker-setup). Set
+      `RESTORE_WORKER_ORIGIN` on the control plane and `RESTORE_SIGNING_KEY` on
+      both the control plane and the restore Worker.
 - [ ] Set `DR_EXPORT_ENABLED=true` in production. The exporter skips nightly and
       manual runs while the gate is off.
 - [ ] The first completed staging export (nightly, or finished by daytime

@@ -284,7 +284,9 @@ for saved secrets in D1. [Rotation](./secret-rotation.md).
   closed on mismatch.
 - `DR_RESTORE_SECRET`: bearer for `/__maintenance/dr-restore`,
   `dr-mailbox-import`, `dr-export`, `dr-paced-force-full-base`,
-  `dr-paced-status` and `do-pitr`; must match the control plane; fail closed.
+  `dr-paced-status` and `do-pitr`. The
+  [restore-only Worker](./disaster-recovery/restore.md#restore-only-worker-setup)
+  uses its own `DR_RESTORE_SECRET` for local handler calls and Mailbox cursors.
 
 ## Backup control plane (DR account Worker)
 
@@ -308,13 +310,17 @@ Vars:
   `SOURCE_DATABASE_ID`; the seal requires each sealed paced night (`d1Paced`).
 - Manifest key id and public key; `ACCESS_TEAM_DOMAIN`, `ACCESS_APP_AUD`,
   `ACCESS_ALLOWED_EMAIL`; `DRILL_ACCOUNT_ID` (must differ from source);
-  `PRIMARY_WORKER_ORIGIN`.
+  `PRIMARY_WORKER_ORIGIN`. For store and Mailbox restores, set
+  `RESTORE_WORKER_ORIGIN` to
+  `https://kody-production-restore.<account>.workers.dev`
+  ([restore client](../../packages/backup-control-plane/restore-client.ts)).
 
 Secrets (Wrangler only, never `.env`, config, logs or evidence):
 `CLOUDFLARE_API_TOKEN` (production D1 Edit),
 `BACKUP_MANIFEST_SIGNING_PRIVATE_KEY_PKCS8_BASE64`, `DRILL_API_TOKEN`,
 `RESTORE_CONFIRM_SECRET` (10-minute prepare to execute token),
-`DR_RESTORE_SECRET`, optional `DR_OPS_SECRET` for
+`RESTORE_SIGNING_KEY` (shared with the restore-only Worker), optional
+`DR_OPS_SECRET` for
 [agent routes](../../packages/backup-control-plane/dr-ops-maintenance.ts)
 (`dr-seal`, `seal-status`, `paced-drill-status`; unset returns `503`;
 [agent seal API](./disaster-recovery/restore.md#agent-seal-api-dr_ops_secret)).

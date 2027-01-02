@@ -152,10 +152,12 @@ with a private `BACKUP_BUCKET` (immutable `daily/`, `weekly/`, `daily/full/`,
   `DRILL_API_TOKEN`, and the app Worker's production-to-DR S3 credentials.
 - **Config:** vars for manifest key id and public key, `ACCESS_TEAM_DOMAIN`,
   `ACCESS_APP_AUD`, `ACCESS_ALLOWED_EMAIL`, `DRILL_ACCOUNT_ID`,
-  `PRIMARY_WORKER_ORIGIN`; secrets
+  `PRIMARY_WORKER_ORIGIN`, `RESTORE_WORKER_ORIGIN`; secrets
   `BACKUP_MANIFEST_SIGNING_PRIVATE_KEY_PKCS8_BASE64`, `DRILL_API_TOKEN`,
-  `RESTORE_CONFIRM_SECRET`, `DR_RESTORE_SECRET`. Offline CLI restore trusts only
-  the checked-in key, identity and baseline registries.
+  `RESTORE_CONFIRM_SECRET`, `RESTORE_SIGNING_KEY` for the
+  [restore-only Worker](./disaster-recovery/restore.md#restore-only-worker-setup).
+  Offline CLI restore trusts only the checked-in key, identity and baseline
+  registries.
 
 Provision bucket locks (35-day daily, 400-day weekly) with a plan, then review
 before `apply`:
@@ -267,7 +269,7 @@ zone overview; the zone owns the user email domain), `PACKAGE_APP_ZONE_ID`
 | `CAPABILITY_REINDEX_SECRET`                                                    | recommended | unset skips post-deploy reindex and execute smoke; previews generate one per deploy                                                                            |
 | `JOB_REINDEX_SECRET`                                                           | no          | jobs-only `POST /__maintenance/reindex-jobs`                                                                                                                   |
 | `DR_BACKUP_ACCOUNT_ID`, `_BUCKET_NAME`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` | no          | DR staging and escrow; pair with `DR_EXPORT_ENABLED=true` only after enablement                                                                                |
-| `DR_RESTORE_SECRET`, `SECRET_ESCROW_PASSPHRASE`                                | DR          | control-plane restore bearer; escrow passphrase (also kept in the password manager)                                                                            |
+| `DR_RESTORE_SECRET`, `SECRET_ESCROW_PASSPHRASE`                                | DR          | production maintenance bearer; escrow passphrase (also kept in the password manager)                                                                           |
 | `OAUTH_{GITHUB,GOOGLE,X,DISCORD}_CLIENT_{ID,SECRET}`                           | no          | synced without the `OAUTH_` prefix (Actions reserves `GITHUB_*`); [social login](./social-login.md)                                                            |
 | `DISCORD_BOT_TOKEN`, `_GUILD_ID`, `_*_ROLE_ID`                                 | no          | guild join and role sync; bot needs Create Instant Invite and Manage Roles                                                                                     |
 | `KIT_API_KEY`                                                                  | no          | production only; previews omit it so E2E never writes the Kit audience                                                                                         |
