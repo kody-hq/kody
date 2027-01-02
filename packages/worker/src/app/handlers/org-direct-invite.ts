@@ -23,7 +23,7 @@ const failureMessages: Record<Failure['reason'], string> = {
 	accepted: 'This invite was already accepted.',
 	revoked: 'This invite was revoked or declined.',
 	expired: 'This invite has expired. Ask for a new one.',
-	org_inactive: 'The organization for this invite is no longer active.',
+	org_inactive: 'The organization for this invite is inactive.',
 }
 
 function failure(reason: Failure['reason']): OrgDirectInviteLoaderData {
