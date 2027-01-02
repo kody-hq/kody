@@ -65,9 +65,8 @@ export function adminUsageWarnings(
 /**
  * Current entitlement consumption for one account. `storage_bytes` is read from
  * UserMeter via `readCurrentEntitlementResourceUsage`, matching the signed-in
- * account usage page. `ladder` must be the account's stored
- * `users.entitlement_ladder` so legacy Standard/Pro is scored against
- * `legacyPlanLimits`, matching `consumeDailyEntitlement`.
+ * account usage page. Pass the org's stored `orgs.entitlement_ladder` in
+ * `entitlement.ladder` to score legacy Standard/Pro against `legacyPlanLimits`.
  *
  * Pass {@link inboundReceive} when the account may have a temporary Pro
  * overlay: inbound mail enforces `email_receives_per_day` against the base

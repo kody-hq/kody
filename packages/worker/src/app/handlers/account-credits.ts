@@ -37,8 +37,8 @@ import { getOrgById, loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
 import type { BillingPageOrg } from '#app/account-billing-data.ts'
 
 /**
- * Where an old `/account/credits` link lands once the personal org slug is
- * known. Kept for unit tests that build the URL without auth.
+ * Redirect `/account/credits` to the personal org's Credits page.
+ * Top-up returns go to the credits section of Usage.
  */
 export function accountCreditsRedirectUrl(
 	requestUrl: string,
@@ -68,9 +68,9 @@ function readNotifySettings(value: unknown): CreditNotifySettings | null {
 }
 
 /**
- * Organization a credits mutation acts on. Path/Referer bind via
- * {@link loadRequestOrgResolution}; missing org falls back to the signup
- * organization. Requires `billing:write`.
+ * Resolve an explicit org slug first. Otherwise use the request binding
+ * (path, Referer or personal org). Reject a bound org that differs from
+ * the request org and check `billing:write` on the request.
  */
 export async function resolveCreditsOrg(input: {
 	orgSlug?: string

@@ -132,12 +132,20 @@ Existing subscriptions on `STRIPE_PRO_PRICE_ID` or `STRIPE_PRO_YEARLY_PRICE_ID`
 use `proCreditsPlanLimits`. Retired Standard and Pro prices retain their plan
 with the Free floor.
 
-**Eligibility.** `orgs.stripe_credits_eligible` (Stripe refresh writes it when
-the price is a configured Pro price) OR `orgs.admin_credits_eligible` (set only
-by `adminOrgCreditEligibilitySet`, never by Stripe). `resolveCreditWalletState`
-returns `none` unless the effective plan is `pro` and eligible, then `funded`
-(balance > 0) or `empty`. Free, retired Standard and `max` are always `none`;
-gift, referral, retired and manual Pro are `none` unless admin-eligible.
+**Admin usage.** The
+[user and org usage warnings](../../../packages/worker/src/admin/entitlement-consumption.ts)
+start at 100% of a finite positive resource limit for organizations using
+activity credits and above 80% for other entitlements. When UserMeter supplies a
+prepaid balance, the usage data also includes the monthly allowance, usage in
+fractional cents and remaining allowance.
+
+**Pro eligibility.** `orgs.stripe_credits_eligible` (Stripe refresh writes it
+when the price is a configured Pro price) OR `orgs.admin_credits_eligible` (set
+only by `adminOrgCreditEligibilitySet`, never by Stripe).
+`resolveCreditWalletState` returns `none` unless the effective plan is `pro` and
+eligible, then `funded` (balance > 0) or `empty`. Free, retired Standard and
+`max` are always `none`; gift, referral, retired and manual Pro are `none`
+unless admin-eligible.
 
 **Include, credits, stop** ([0051](../decisions/0051-include-credits-stop.md),
 org seats in [0065](../decisions/0065-org-seats-and-prepaid-credits.md)). The
@@ -183,8 +191,12 @@ SSR and unit tests forbid it. The rate card is in Credits on `/@<slug>/-/usage`.
 ([credit-debits.ts](../../../packages/worker/src/billing/credit-debits.ts)) runs
 in the `usage_aggregation` lane after rollups, for the prior and current UTC
 month, over every wallet holder plus active gift or referral overlays (a missing
-wallet is backfilled with `INSERT OR IGNORE`, #2642). Per meter
-(`creditDebitMeters`), billable units are usage above the include;
+wallet is backfilled with `INSERT OR IGNORE`, #2642). Free orgs without a Stripe
+plan settle tracked usage and skip per-meter compute debits. For compute debits,
+the sweep looks up
+[accepted usage](../../../packages/worker/src/billing/compute-overage-usage.ts)
+by month and owner. A missing entry in a supplied sample counts as zero. Per
+meter (`creditDebitMeters`), billable units are usage above the include;
 `credit_debit_progress` records units handled. Funded wallets pay the cost delta
 (`creditDebitCostMicroUsd`, about 2x Cloudflare list). Unfunded wallets advance
 progress without charge, so a later top-up never back-charges; a newly funded
@@ -238,8 +250,11 @@ UserMeter stores the split and live counters in one transaction. Its
 **Settlement.** The return handler and `checkout.session.completed` webhook can
 still settle completed top-ups through
 [`applyCreditTopUpFromCheckoutSession`](../../../packages/worker/src/billing/credit-top-ups.ts).
-[Auto-refill](../../../packages/worker/src/billing/credit-auto-refill.ts) can
-reconcile a successful charge missing its ledger entry.
+[Auto-refill](../../../packages/worker/src/billing/credit-auto-refill.ts) uses a
+[payment reservation](../../../packages/worker/src/billing/usage-payments.ts)
+for usage organizations when the balance falls strictly below the configured
+threshold. With legacy purchases closed, the Pro path reconciles successful
+charges missing a ledger entry.
 
 **Admin grants.** `adminOrgCreditGrant` (and the Credits panel on
 `/admin/orgs/$orgSlug`) adds house credit with a required reason, a ledger row

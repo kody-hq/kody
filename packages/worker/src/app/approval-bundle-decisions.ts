@@ -837,10 +837,9 @@ export async function approveApprovalBundleItems(input: {
 }
 
 /**
- * Splits Approve all into lanes that may run at the same time. Each lane holds
- * one package's items (credential picks, capabilities, publish). Packages
- * where one imports the other share a lane, dependency first, so the
- * dependent builds against the newly published dependency.
+ * Splits Approve all into lanes that may run at the same time. Group each
+ * package's items in order (credential picks, capabilities, publish).
+ * Packages connected by imports share a lane, dependencies first.
  */
 async function approveAllLanes(
 	viewer: ApprovalViewer,
